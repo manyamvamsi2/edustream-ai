@@ -68,16 +68,33 @@ def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
         print(f"[TRANSCRIPT-API] Direct transcript unavailable or blocked: {e}")
         return None
 
+def _get_cookie_file() -> Optional[str]:
+    """Writes YOUTUBE_COOKIES env var to a local Netscape cookie file if configured."""
+    cookies_env = os.getenv("YOUTUBE_COOKIES")
+    if not cookies_env:
+        return None
+    cookies_file = os.path.join(DOWNLOAD_DIR, "yt_cookies.txt")
+    try:
+        normalized = cookies_env.replace("\\r\\n", "\n").replace("\\n", "\n").strip() + "\n"
+        with open(cookies_file, "w", encoding="utf-8") as f:
+            f.write(normalized)
+        return cookies_file
+    except Exception:
+        return None
+
+
 def download_youtube_audio(url: str) -> str:
     """
-    Downloads audio from YouTube with Android/iOS player client spoofing
-    to prevent cloud datacenter IP bot detection.
+    Downloads audio from YouTube using yt-dlp.
+    Uses cookie-compatible default clients when YOUTUBE_COOKIES is provided,
+    and avoids SABR-broken player_skip overrides.
     """
     video_id = str(uuid.uuid4())
     output_template = os.path.join(DOWNLOAD_DIR, f"{video_id}.%(ext)s")
-    
+    cookie_file = _get_cookie_file()
+
     ydl_opts = {
-        'format': 'bestaudio/best',
+        'format': 'bestaudio/best/b',
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
@@ -88,33 +105,16 @@ def download_youtube_audio(url: str) -> str:
         'no_warnings': False,
         'noprogress': False,
         'noplaylist': True,
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['android', 'ios', 'mweb'],
-                'player_skip': ['configs', 'webpage']
-            }
-        },
-        'http_headers': {
-            'User-Agent': 'com.google.android.youtube/19.29.35 (Linux; U; Android 11) gzip',
-            'Accept-Language': 'en-US,en;q=0.9',
-        }
     }
 
-    # Optional cookie support for restricted videos
-    cookies_env = os.getenv("YOUTUBE_COOKIES")
-    if cookies_env:
-        cookies_file = os.path.join(DOWNLOAD_DIR, "yt_cookies.txt")
-        try:
-            with open(cookies_file, "w", encoding="utf-8") as f:
-                f.write(cookies_env)
-            ydl_opts['cookiefile'] = cookies_file
-        except Exception:
-            pass
+    if cookie_file:
+        # Desktop browser cookies work with default web/tv clients, NOT android/ios mobile clients
+        ydl_opts['cookiefile'] = cookie_file
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
-            
+
         expected_file = os.path.join(DOWNLOAD_DIR, f"{video_id}.mp3")
         if os.path.exists(expected_file):
             return expected_file
