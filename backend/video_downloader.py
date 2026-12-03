@@ -25,23 +25,38 @@ def extract_youtube_id(url: str) -> Optional[str]:
 def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
     """
     Attempts to fetch subtitles/captions directly via youtube-transcript-api.
-    This completely bypasses datacenter bot detection, takes <1s, and saves RAM/bandwidth.
+    Uses configured YouTube cookies when present to avoid datacenter blocks.
     """
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
         video_id = extract_youtube_id(url)
         if not video_id:
             return None
-        
+
+        cookie_file = _get_cookie_file()
+
         # Support both youtube-transcript-api v1.x (fetch) and v0.6.x (get_transcript)
         transcript_list = None
         if hasattr(YouTubeTranscriptApi, "get_transcript"):
+            kwargs = {"cookies": cookie_file} if cookie_file else {}
             try:
-                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['en', 'en-US', 'en-GB'])
+                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['en', 'en-US', 'en-GB'], **kwargs)
             except Exception:
-                transcript_list = YouTubeTranscriptApi.get_transcript(video_id)
+                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, **kwargs)
         else:
-            ytt_api = YouTubeTranscriptApi()
+            http_client = None
+            if cookie_file:
+                try:
+                    import http.cookiejar
+                    import requests
+                    jar = http.cookiejar.MozillaCookieJar(cookie_file)
+                    jar.load(ignore_discard=True, ignore_expires=True)
+                    session = requests.Session()
+                    session.cookies = jar
+                    http_client = session
+                except Exception:
+                    http_client = None
+            ytt_api = YouTubeTranscriptApi(http_client=http_client) if http_client else YouTubeTranscriptApi()
             try:
                 transcript_list = ytt_api.fetch(video_id, languages=['en', 'en-US', 'en-GB'])
             except Exception:
@@ -69,17 +84,63 @@ def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
         return None
 
 def _get_cookie_file() -> Optional[str]:
-    """Writes YOUTUBE_COOKIES env var to a local Netscape cookie file if configured."""
-    cookies_env = os.getenv("YOUTUBE_COOKIES")
-    if not cookies_env:
+    """
+    Loads YouTube Netscape cookies from (in priority order):
+    1. Render Secret Files (/etc/secrets/cookies.txt or /etc/secrets/yt_cookies.txt)
+    2. Base64-encoded env var YOUTUBE_COOKIES_B64 (immune to newline/tab mangling)
+    3. Raw env var YOUTUBE_COOKIES
+    4. Local cookies.txt / yt_cookies.txt
+    Copies/writes to a writable path in downloads/ so yt-dlp never hits read-only errors.
+    """
+    import base64
+    dest_file = os.path.join(DOWNLOAD_DIR, "yt_cookies.txt")
+    content = None
+    source = None
+
+    for secret_path in [
+        "/etc/secrets/cookies.txt",
+        "/etc/secrets/yt_cookies.txt",
+        "cookies.txt",
+        "yt_cookies.txt",
+    ]:
+        if os.path.exists(secret_path):
+            try:
+                with open(secret_path, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+                source = secret_path
+                break
+            except Exception:
+                pass
+
+    if not content:
+        b64_env = os.getenv("YOUTUBE_COOKIES_B64", "").strip()
+        if b64_env:
+            try:
+                content = base64.b64decode(b64_env).decode("utf-8", errors="ignore")
+                source = "YOUTUBE_COOKIES_B64"
+            except Exception as e:
+                print(f"[YT-COOKIES] Failed to decode YOUTUBE_COOKIES_B64: {e}")
+
+    if not content:
+        cookies_env = os.getenv("YOUTUBE_COOKIES", "").strip()
+        if cookies_env:
+            content = cookies_env.replace("\\r\\n", "\n").replace("\\n", "\n")
+            source = "YOUTUBE_COOKIES"
+
+    if not content:
+        print("[YT-COOKIES] No YouTube cookies configured.")
         return None
-    cookies_file = os.path.join(DOWNLOAD_DIR, "yt_cookies.txt")
+
     try:
-        normalized = cookies_env.replace("\\r\\n", "\n").replace("\\n", "\n").strip() + "\n"
-        with open(cookies_file, "w", encoding="utf-8") as f:
+        lines = [line for line in content.splitlines() if line.strip()]
+        cookie_rows = [l for l in lines if not l.startswith("#") and "\t" in l]
+        normalized = "\n".join(lines) + "\n"
+        with open(dest_file, "w", encoding="utf-8") as f:
             f.write(normalized)
-        return cookies_file
-    except Exception:
+        print(f"[YT-COOKIES] Loaded {len(cookie_rows)} Netscape cookie rows from {source}")
+        return dest_file
+    except Exception as e:
+        print(f"[YT-COOKIES] Failed writing cookie file: {e}")
         return None
 
 

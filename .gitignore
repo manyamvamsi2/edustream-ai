@@ -16,6 +16,7 @@ frontend/out/
 backend/downloads/
 backend/chroma_db/
 backend/chroma_db_fixed/
+*cookies.txt
 
 # IDE & OS
 .vscode/
