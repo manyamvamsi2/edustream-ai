@@ -67,14 +67,16 @@ app.add_middleware(
 )
 
 # Ensure DOWNLOAD_DIR exists and mount it
-from video_downloader import DOWNLOAD_DIR
+from video_downloader import DOWNLOAD_DIR, _get_cookie_file
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 app.mount("/api/media", StaticFiles(directory=DOWNLOAD_DIR), name="media")
 
 from database import (
+    client as mongo_client,
     videos_collection, 
     save_video_metadata, 
     get_video_by_id, 
+    get_user_history,
     add_to_history, 
     history_collection,
     get_user_profile,
@@ -585,23 +587,30 @@ async def refresh_quiz(video_id: str, difficulty: Optional[str] = "Medium"):
 
 @app.get("/api/history/{user_id}")
 async def get_history(user_id: str):
-    history = await history_collection.find({"user_id": user_id}).sort("timestamp", -1).to_list(100)
+    history = await get_user_history(user_id)
     for item in history:
-        item["_id"] = str(item["_id"])
+        if "_id" in item:
+            item["_id"] = str(item["_id"])
     return {"history": history}
 
 @app.delete("/api/history/{user_id}/{video_id}")
 async def delete_history_item(user_id: str, video_id: str):
-    await history_collection.delete_one({"user_id": user_id, "video_id": video_id})
-    # Cascade delete: Remove the chat history associated with this video
-    await chat_history_collection.delete_many({"user_id": user_id, "video_id": video_id})
-    return {"status": "success"}
+    try:
+        await history_collection.delete_one({"user_id": user_id, "video_id": video_id})
+        # Cascade delete: Remove the chat history associated with this video
+        await chat_history_collection.delete_many({"user_id": user_id, "video_id": video_id})
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/history/{user_id}")
 async def clear_all_history(user_id: str):
-    await history_collection.delete_many({"user_id": user_id})
-    await chat_history_collection.delete_many({"user_id": user_id})
-    return {"status": "success", "message": "All history cleared"}
+    try:
+        await history_collection.delete_many({"user_id": user_id})
+        await chat_history_collection.delete_many({"user_id": user_id})
+        return {"status": "success", "message": "All history cleared"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 @app.get("/api/user/profile/{user_id}")
 async def get_profile(user_id: str):
     profile = await get_user_profile(user_id)
@@ -644,8 +653,11 @@ async def get_video_chat_history(video_id: str, user_id: str = "guest"):
 
 @app.delete("/api/chat_history/{video_id}")
 async def clear_chat_history(video_id: str, user_id: str = "guest"):
-    await chat_history_collection.delete_many({"user_id": user_id, "video_id": video_id})
-    return {"status": "success", "message": "Chat history cleared"}
+    try:
+        await chat_history_collection.delete_many({"user_id": user_id, "video_id": video_id})
+        return {"status": "success", "message": "Chat history cleared"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/challenges/{video_id}")
 async def get_challenges(video_id: str):
@@ -800,10 +812,22 @@ async def get_user_learner_progress_endpoint(user_id: str):
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint for deployment monitoring."""
+    db_ok = False
+    db_status = "unknown"
+    try:
+        await mongo_client.admin.command("ping")
+        db_ok = True
+        db_status = "connected"
+    except Exception as e:
+        db_status = type(e).__name__
+
     return {
         "status": "healthy",
         "service": "EduStream AI Backend",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "database_connected": db_ok,
+        "database_status": db_status,
+        "youtube_cookies_configured": _get_cookie_file() is not None,
     }
 
 if __name__ == "__main__":
