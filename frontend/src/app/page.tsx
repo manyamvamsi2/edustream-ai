@@ -85,6 +85,48 @@ export default function Home() {
     }, 600); // Loader duration
   };
 
+  const readSseStream = async (response: Response): Promise<string | null> => {
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    if (!reader) throw new Error("No reader");
+
+    let buffer = "";
+    let completedId: string | null = null;
+
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data: ")) return;
+      const payload = trimmed.slice(6);
+      let data: any;
+      try {
+        data = JSON.parse(payload);
+      } catch (parseErr) {
+        console.error("Error parsing SSE JSON payload:", payload, parseErr);
+        return;
+      }
+      if (data.step === "error") throw new Error(data.message || "Processing failed");
+      if (data.percent) setProgressPercent(data.percent);
+      if (data.step) setProgressStep(data.step);
+      if (data.message) setProgressMessage(data.message);
+      if (data.step === "completed") completedId = data.video_id;
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+    return completedId;
+  };
+
   const handleProcessVideo = async (urlToProcess?: string, idToFetch?: string, contentType?: string) => {
     if (!user) {
       setShowAuth(true);
@@ -112,43 +154,10 @@ export default function Home() {
         });
 
         if (!response.ok) throw new Error("Processing failed");
-
-        const reader = response.body?.getReader();
-        const decoder = new TextDecoder();
-
-        if (!reader) throw new Error("No reader");
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value);
-          const lines = chunk.split('\n');
-
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const data = JSON.parse(line.slice(6));
-
-                if (data.step === 'error') throw new Error(data.message);
-
-                if (data.percent) setProgressPercent(data.percent);
-                if (data.step) setProgressStep(data.step);
-                if (data.message) setProgressMessage(data.message);
-
-                if (data.step === 'completed') {
-                  id = data.video_id;
-                }
-              } catch (e: any) {
-                if (e.message) throw e; // Re-throw to halt processing
-                console.error("Error parsing progress chunk", e);
-              }
-            }
-          }
-        }
+        id = (await readSseStream(response)) || undefined;
       }
 
-      if (!id) throw new Error("Processing aborted: No video ID received");
+      if (!id) throw new Error("Processing aborted: No video ID received (server connection interrupted or out of memory)");
 
       setVideoId(id!);
 
@@ -229,38 +238,9 @@ export default function Home() {
       });
 
       if (!response.ok) throw new Error("Document processing failed");
+      const id = await readSseStream(response);
 
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-      let id = null;
-
-      if (!reader) throw new Error("No reader");
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n');
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.step === 'error') throw new Error(data.message);
-              if (data.percent) setProgressPercent(data.percent);
-              if (data.step) setProgressStep(data.step);
-              if (data.message) setProgressMessage(data.message);
-              if (data.step === 'completed') id = data.video_id;
-            } catch (e: any) {
-              if (e.message) throw e;
-              console.error("Error parsing progress chunk", e);
-            }
-          }
-        }
-      }
-
-      if (!id) throw new Error("Processing aborted: No ID received");
+      if (!id) throw new Error("Processing aborted: No ID received (server connection interrupted or out of memory)");
 
       setVideoId(id!);
 

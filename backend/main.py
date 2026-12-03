@@ -178,13 +178,17 @@ async def process_video(request: VideoRequest, user_id: Optional[str] = "guest")
             await store_chunks_in_db(video_id, chunks)
             
             # Step 4: Summary, Quiz, Flashcards, Mindmap, Chapters
-            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating comprehensive learning materials...', 'percent': 85})}\n\n"
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating summary...', 'percent': 82})}\n\n"
             summary_data = generate_smart_summary(video_id, full_transcript)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating quiz...', 'percent': 86})}\n\n"
             quiz_data = generate_quiz(full_transcript)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating flashcards & chapters...', 'percent': 90})}\n\n"
             flashcard_data = generate_flashcards(video_id, full_transcript)
             chapter_data = generate_chapters(video_id, transcript_res.get("segments", []))
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating practice challenges...', 'percent': 94})}\n\n"
             challenges_data = generate_coding_challenges(video_id, full_transcript)
             similar_problems_data = generate_similar_problems(video_id, full_transcript)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'Finalizing learning recommendations...', 'percent': 97})}\n\n"
             recommendations_data = generate_recommendations(video_id, full_transcript)
             
             # Step 5: Save & History
@@ -204,7 +208,10 @@ async def process_video(request: VideoRequest, user_id: Optional[str] = "guest")
                 "similar_problems": similar_problems_data,
                 "recommendations": recommendations_data
             }
-            await save_video_metadata(video_id, metadata)
+            saved = await save_video_metadata(video_id, metadata)
+            if not saved:
+                yield f"data: {json.dumps({'step': 'error', 'message': 'Database save failed: verify MONGODB_URL and MongoDB Atlas Network Access on the server.'})}\n\n"
+                return
             
             if user_id != "guest":
                 await add_to_history(
@@ -357,12 +364,16 @@ async def process_file(file: UploadFile = File(...), user_id: Optional[str] = "g
             await store_chunks_in_db(file_id, chunks)
             
             # Step 3: AI Analysis
-            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating comprehensive study materials...', 'percent': 85})}\n\n"
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating document summary...', 'percent': 82})}\n\n"
             summary_data = generate_smart_summary(file_id, full_text)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating quiz...', 'percent': 86})}\n\n"
             quiz_data = generate_quiz(full_text)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating flashcards...', 'percent': 90})}\n\n"
             flashcard_data = generate_flashcards(file_id, full_text)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating practice problems...', 'percent': 94})}\n\n"
             challenges_data = generate_coding_challenges(file_id, full_text)
             similar_problems_data = generate_similar_problems(file_id, full_text)
+            yield f"data: {json.dumps({'step': 'analyze', 'message': 'Finalizing learning recommendations...', 'percent': 97})}\n\n"
             recommendations_data = generate_recommendations(file_id, full_text)
             # Step 4: Permanent Cloud Storage (Cloudinary if configured)
             try:
@@ -390,7 +401,10 @@ async def process_file(file: UploadFile = File(...), user_id: Optional[str] = "g
                 "similar_problems": similar_problems_data,
                 "recommendations": recommendations_data
             }
-            await save_video_metadata(file_id, metadata)
+            saved = await save_video_metadata(file_id, metadata)
+            if not saved:
+                yield f"data: {json.dumps({'step': 'error', 'message': 'Database save failed: verify MONGODB_URL and MongoDB Atlas Network Access on the server.'})}\n\n"
+                return
             
             if user_id != "guest":
                 await add_to_history(
