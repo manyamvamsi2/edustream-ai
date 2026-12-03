@@ -15,7 +15,7 @@ except ImportError:
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-def generate_completion(prompt: str, max_retries: int = 3) -> str:
+def generate_completion(prompt: str, max_retries: int = 7) -> str:
     """
     Generates completion using Groq API with built-in retries and error handling.
     Uses httpx if available for non-blocking I/O, falls back to requests.
@@ -43,7 +43,7 @@ def generate_completion(prompt: str, max_retries: int = 3) -> str:
             {"role": "user", "content": prompt}
         ],
         "temperature": 0.7,
-        "max_tokens": 2000
+        "max_tokens": 4096
     }
 
     for attempt in range(max_retries):
@@ -51,15 +51,19 @@ def generate_completion(prompt: str, max_retries: int = 3) -> str:
             logger.info(f"Groq API call attempt {attempt + 1}/{max_retries} | Model: {model}")
             
             if HAS_HTTPX:
-                with httpx.Client(timeout=30.0) as client:
+                with httpx.Client(timeout=50.0) as client:
                     response = client.post(url, headers=headers, json=data)
             else:
-                response = requests.post(url, headers=headers, json=data, timeout=30)
+                response = requests.post(url, headers=headers, json=data, timeout=50)
             
             # Handle rate limiting
             if response.status_code == 429:
-                wait_time = (attempt + 1) * 2
-                logger.warning(f"Rate limit reached. Retrying in {wait_time}s...")
+                retry_after = response.headers.get("retry-after")
+                try:
+                    wait_time = float(retry_after) + 1.0 if retry_after else (attempt + 1) * 4
+                except Exception:
+                    wait_time = (attempt + 1) * 4
+                logger.warning(f"Rate limit reached (429). Retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})...")
                 time.sleep(wait_time)
                 continue
             

@@ -33,23 +33,35 @@ def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
         if not video_id:
             return None
         
-        # Try fetching English or automatically generated transcripts
-        transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['en', 'en-US', 'en-GB'])
-        if not transcript_list:
-            # Fallback to any available language
-            transcript_list = YouTubeTranscriptApi.get_transcript(video_id)
-            
+        # Support both youtube-transcript-api v1.x (fetch) and v0.6.x (get_transcript)
+        transcript_list = None
+        if hasattr(YouTubeTranscriptApi, "get_transcript"):
+            try:
+                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['en', 'en-US', 'en-GB'])
+            except Exception:
+                transcript_list = YouTubeTranscriptApi.get_transcript(video_id)
+        else:
+            ytt_api = YouTubeTranscriptApi()
+            try:
+                transcript_list = ytt_api.fetch(video_id, languages=['en', 'en-US', 'en-GB'])
+            except Exception:
+                transcript_list = ytt_api.fetch(video_id)
+
         if transcript_list:
-            full_text = " ".join([item.get("text", "") for item in transcript_list])
+            full_text_parts = []
             segments = []
             for item in transcript_list:
+                text = item.get("text", "") if isinstance(item, dict) else getattr(item, "text", "")
+                start = float(item.get("start", 0) if isinstance(item, dict) else getattr(item, "start", 0))
+                duration = float(item.get("duration", 0) if isinstance(item, dict) else getattr(item, "duration", 0))
+                full_text_parts.append(text)
                 segments.append({
-                    "start": item.get("start", 0),
-                    "end": item.get("start", 0) + item.get("duration", 0),
-                    "text": item.get("text", "")
+                    "start": start,
+                    "end": start + duration,
+                    "text": text
                 })
             return {
-                "text": full_text,
+                "text": " ".join(full_text_parts),
                 "segments": segments
             }
     except Exception as e:
@@ -69,7 +81,7 @@ def download_youtube_audio(url: str) -> str:
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
-            'preferredquality': '192',
+            'preferredquality': '64',
         }],
         'outtmpl': output_template,
         'quiet': False,

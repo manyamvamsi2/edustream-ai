@@ -46,12 +46,15 @@ app = FastAPI(
 )
 
 # Configurable CORS origins
-cors_origins_env = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
+cors_origins_env = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,https://edustream-ai.vercel.app")
 if cors_origins_env.strip() == "*":
     allowed_origins = ["*"]
     allow_credentials = False
 else:
     allowed_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+    for default_origin in ["http://localhost:3000", "http://localhost:3001", "https://edustream-ai.vercel.app"]:
+        if default_origin not in allowed_origins:
+            allowed_origins.append(default_origin)
     allow_credentials = True
 
 app.add_middleware(
@@ -358,6 +361,7 @@ async def process_file(file: UploadFile = File(...), user_id: Optional[str] = "g
             flashcard_data = generate_flashcards(file_id, full_text)
             challenges_data = generate_coding_challenges(file_id, full_text)
             similar_problems_data = generate_similar_problems(file_id, full_text)
+            recommendations_data = generate_recommendations(file_id, full_text)
             # Step 4: Permanent Cloud Storage (Cloudinary if configured)
             try:
                 res_type = "video" if (is_video or is_audio) else "auto"
