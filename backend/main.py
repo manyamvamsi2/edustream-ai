@@ -826,14 +826,17 @@ async def get_user_learner_progress_endpoint(user_id: str):
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint for deployment monitoring."""
+    import re as _re
     db_ok = False
     db_status = "unknown"
+    db_detail = ""
     try:
         await mongo_client.admin.command("ping")
         db_ok = True
         db_status = "connected"
     except Exception as e:
         db_status = type(e).__name__
+        db_detail = _re.sub(r"mongodb(\+srv)?://[^\s@]+@", "mongodb***@", str(e))[:200]
 
     return {
         "status": "healthy",
@@ -841,6 +844,7 @@ async def health_check():
         "version": "1.0.0",
         "database_connected": db_ok,
         "database_status": db_status,
+        "database_detail": db_detail,
         "youtube_cookies_configured": _get_cookie_file() is not None,
     }
 
