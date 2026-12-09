@@ -140,7 +140,7 @@ async def process_video(request: VideoRequest, user_id: Optional[str] = "guest")
             
             # Check if already processed
             existing = await get_video_by_id(video_id)
-            if existing:
+            if existing and existing.get("summary") and not str(existing.get("summary", "")).strip().startswith("ERROR:"):
                 if user_id != "guest":
                     await add_to_history(
                         user_id, 
