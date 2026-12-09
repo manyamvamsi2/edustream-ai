@@ -24,8 +24,8 @@ def generate_completion(prompt: str, max_retries: int = 7) -> str:
     if not api_key:
         logger.error("GROQ_API_KEY missing in environment variables")
         return "ERROR: GROQ_API_KEY_MISSING - Please set GROQ_API_KEY in .env file"
-
-    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     url = "https://api.groq.com/openai/v1/chat/completions"
     
     headers = {
@@ -45,7 +45,7 @@ def generate_completion(prompt: str, max_retries: int = 7) -> str:
         "temperature": 0.7,
         "max_tokens": 4096
     }
-
+    
     for attempt in range(max_retries):
         try:
             logger.info(f"Groq API call attempt {attempt + 1}/{max_retries} | Model: {model}")
@@ -88,5 +88,5 @@ def generate_completion(prompt: str, max_retries: int = 7) -> str:
                 return f"ERROR: {error_msg}"
             
             time.sleep(2)
-
+            
     return "ERROR: Completion failed after multiple retries"
