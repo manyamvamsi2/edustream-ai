@@ -2,6 +2,7 @@ import os
 import uuid
 import re
 import json
+import subprocess
 import urllib.request
 from typing import Optional, Dict, Any
 import yt_dlp
@@ -9,12 +10,13 @@ import yt_dlp
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
+
 def extract_youtube_id(url: str) -> Optional[str]:
-    """Extract YouTube 11-character video ID from any YouTube URL format."""
+    """Extract Youtube 11-character video ID from any YouTube URL format."""
     patterns = [
-        r'(?:v=|\/)([0-9A-Za-z_-]{11}).*',
-        r'(?:embed\/|v\/|shorts\/)([0-9A-Za-z_-]{11})',
-        r'youtu\.be\/([0-9A-Za-z_-]{11})'
+        r'(?:v=|/)([0-9A-Za-z_-]{11}).*',
+        r'(?:embed/|v/|shorts/)([0-9A-Za-z_-]{11})',
+        r'youtu\.be/([0-9A-Za-z_-]{11})'
     ]
     for pattern in patterns:
         match = re.search(pattern, url)
@@ -22,188 +24,130 @@ def extract_youtube_id(url: str) -> Optional[str]:
             return match.group(1)
     return None
 
-def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
-    """
-    Attempts to fetch subtitles/captions directly via youtube-transcript-api.
-    Uses configured YouTube cookies when present to avoid datacenter blocks.
-    """
-    try:
-        from youtube_transcript_api import YouTubeTranscriptApi
-        video_id = extract_youtube_id(url)
-        if not video_id:
-            return None
-
-        cookie_file = _get_cookie_file()
-
-        # Support both youtube-transcript-api v1.x (fetch) and v0.6.x (get_transcript)
-        transcript_list = None
-        if hasattr(YouTubeTranscriptApi, "get_transcript"):
-            kwargs = {"cookies": cookie_file} if cookie_file else {}
-            try:
-                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['en', 'en-US', 'en-GB'], **kwargs)
-            except Exception:
-                transcript_list = YouTubeTranscriptApi.get_transcript(video_id, **kwargs)
-        else:
-            http_client = None
-            if cookie_file:
-                try:
-                    import http.cookiejar
-                    import requests
-                    jar = http.cookiejar.MozillaCookieJar(cookie_file)
-                    jar.load(ignore_discard=True, ignore_expires=True)
-                    session = requests.Session()
-                    session.cookies = jar
-                    http_client = session
-                except Exception:
-                    http_client = None
-            ytt_api = YouTubeTranscriptApi(http_client=http_client) if http_client else YouTubeTranscriptApi()
-            try:
-                transcript_list = ytt_api.fetch(video_id, languages=['en', 'en-US', 'en-GB'])
-            except Exception:
-                transcript_list = ytt_api.fetch(video_id)
-
-        if transcript_list:
-            full_text_parts = []
-            segments = []
-            for item in transcript_list:
-                text = item.get("text", "") if isinstance(item, dict) else getattr(item, "text", "")
-                start = float(item.get("start", 0) if isinstance(item, dict) else getattr(item, "start", 0))
-                duration = float(item.get("duration", 0) if isinstance(item, dict) else getattr(item, "duration", 0))
-                full_text_parts.append(text)
-                segments.append({
-                    "start": start,
-                    "end": start + duration,
-                    "text": text
-                })
-            return {
-                "text": " ".join(full_text_parts),
-                "segments": segments
-            }
-    except Exception as e:
-        print(f"[TRANSCRIPT-API] Direct transcript unavailable or blocked: {e}")
-        return None
 
 def _get_cookie_file() -> Optional[str]:
-    """
-    Loads YouTube Netscape cookies from (in priority order):
-    1. Render Secret Files (/etc/secrets/cookies.txt or /etc/secrets/yt_cookies.txt)
-    2. Base64-encoded env var YOUTUBE_COOKIES_B64 (immune to newline/tab mangling)
-    3. Raw env var YOUTUBE_COOKIES
-    4. Local cookies.txt / yt_cookies.txt
-    Copies/writes to a writable path in downloads/ so yt-dlp never hits read-only errors.
-    """
-    import base64
-    dest_file = os.path.join(DOWNLOAD_DIR, "yt_cookies.txt")
-    content = None
-    source = None
+    """Return path to YouTube cookies file if configured."""
+    secret_path = "/etc/secrets/cookies.txt"
+    if os.path.exists(secret_path) and os.path.getsize(secret_path) > 0:
+        return secret_path
+    env_cookies = os.getenv("YOUTUBE_COOKIES", "").strip()
+    if env_cookies:
+        tmp_path = "/tmp/youtube_cookies.txt"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(env_cookies)
+        return tmp_path
+    return None
 
-    for secret_path in [
-        "/etc/secrets/cookies.txt",
-        "/etc/secrets/yt_cookies.txt",
-        "cookies.txt",
-        "yt_cookies.txt",
-    ]:
-        if os.path.exists(secret_path):
+
+def get_direct_youtube_transcript(url: str) -> Optional[Dict[str, Any]]:
+    """
+    Attempts to fetch subtitles/captions directly via youtube-transcript-api,
+    then falls back to yt-dlp + Whisper, and finally Gemini native YouTube URL understanding.
+    """
+    video_id = extract_youtube_id(url)
+    if video_id:
+        try:
+            from youtube_transcript_api import YouTubeTranscriptApi
+            ytt_api = YouTubeTranscriptApi()
+            transcript_list = ytt_api.fetch(video_id)
+            segments = []
+            full_text = []
+            for item in transcript_list:
+                text = getattr(item, "text", None) or (item.get("text") if isinstance(item, dict) else "")
+                start = getattr(item, "start", 0.0) if not isinstance(item, dict) else item.get("start", 0.0)
+                duration = getattr(item, "duration", 0.0) if not isinstance(item, dict) else item.get("duration", 0.0)
+                if text:
+                    segments.append({"start": start, "end": start + duration, "text": text})
+                    full_text.append(text)
+            joined = " ".join(full_text).strip()
+            if joined:
+                return {"text": joined, "segments": segments}
+        except Exception as e:
+            print(f"youtube-transcript-api failed: {e}")
+
+    # 2. Fallback to yt-dlp audio download + Whisper transcription
+    audio_path = None
+    try:
+        from transcription import transcribe_audio
+        audio_path = download_youtube_audio(url)
+        transcript = transcribe_audio(audio_path)
+        if transcript and transcript.get("text"):
+            return transcript
+    except Exception as e:
+        print(f"yt-dlp + Whisper fallback failed: {e}")
+    finally:
+        if audio_path and os.path.exists(audio_path):
             try:
-                with open(secret_path, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
-                source = secret_path
-                break
+                os.remove(audio_path)
             except Exception:
                 pass
 
-    if not content:
-        b64_env = os.getenv("YOUTUBE_COOKIES_B64", "").strip()
-        if b64_env:
-            try:
-                content = base64.b64decode(b64_env).decode("utf-8", errors="ignore")
-                source = "YOUTUBE_COOKIES_B64"
-            except Exception as e:
-                print(f"[YT-COOKIES] Failed to decode YOUTUBE_COOKIES_B64: {e}")
-
-    if not content:
-        cookies_env = os.getenv("YOUTUBE_COOKIES", "").strip()
-        if cookies_env:
-            content = cookies_env.replace("\\r\\n", "\n").replace("\\n", "\n")
-            source = "YOUTUBE_COOKIES"
-
-    if not content:
-        print("[YT-COOKIES] No YouTube cookies configured.")
-        return None
-
+    # 3. Rock-solid fallback: Gemini native YouTube URL understanding
     try:
-        lines = [line for line in content.splitlines() if line.strip()]
-        cookie_rows = [l for l in lines if not l.startswith("#") and "\t" in l]
-        normalized = "\n".join(lines) + "\n"
-        with open(dest_file, "w", encoding="utf-8") as f:
-            f.write(normalized)
-        print(f"[YT-COOKIES] Loaded {len(cookie_rows)} Netscape cookie rows from {source}")
-        return dest_file
+        from gemini_youtube import get_gemini_youtube_transcript
+        transcript, _meta = get_gemini_youtube_transcript(url)
+        if transcript and transcript.get("text"):
+            return transcript
     except Exception as e:
-        print(f"[YT-COOKIES] Failed writing cookie file: {e}")
-        return None
+        print(f"Gemini YouTube fallback failed: {e}")
+
+    return None
 
 
 def download_youtube_audio(url: str) -> str:
-    """
-    Downloads audio from YouTube using yt-dlp.
-    Uses cookie-compatible default clients when YOUTUBE_COOKIES is provided,
-    and avoids SABR-broken player_skip overrides.
-    """
+    """Downloads audio from a YouTube URL using yt-dlp."""
     video_id = str(uuid.uuid4())
     output_template = os.path.join(DOWNLOAD_DIR, f"{video_id}.%(ext)s")
-    cookie_file = _get_cookie_file()
-
     ydl_opts = {
-        'format': 'bestaudio/best/b',
+        'format': 'bestaudio/best',
+        'outtmpl': output_template,
+        'quiet': True,
+        'no_warnings': True,
+        'noplaylist': True,
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
-            'preferredquality': '64',
+            'preferredquality': '128',
         }],
-        'outtmpl': output_template,
-        'quiet': False,
-        'no_warnings': False,
-        'noprogress': False,
-        'noplaylist': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'ios']
+            }
+        }
     }
-
+    cookie_file = _get_cookie_file()
     if cookie_file:
-        # Desktop browser cookies work with default web/tv clients, NOT android/ios mobile clients
         ydl_opts['cookiefile'] = cookie_file
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
-
         expected_file = os.path.join(DOWNLOAD_DIR, f"{video_id}.mp3")
         if os.path.exists(expected_file):
             return expected_file
-        else:
-            raise FileNotFoundError("Audio file was not created successfully.")
+        raise FileNotFoundError("Audio file was not created successfully.")
     except Exception as e:
         raise Exception(f"Failed to download video from {url}: {str(e)}")
+
 
 def get_video_info(url: str) -> dict:
     """
     Extracts video metadata using oEmbed first (100% immune to bot blocking)
     with yt-dlp as fallback.
     """
-    # 1. Try public YouTube oEmbed API (Never blocked on cloud IPs)
     try:
         oembed_url = f"https://www.youtube.com/oembed?url={url}&format=json"
         req = urllib.request.Request(oembed_url, headers={'User-Agent': 'Mozilla/5.0'})
         with urllib.request.urlopen(req, timeout=5) as response:
             data = json.loads(response.read().decode())
-            return {
-                "title": data.get("title", "YouTube Video"),
-                "thumbnail": data.get("thumbnail_url", ""),
-                "duration": "YouTube Lecture"
-            }
+        return {
+            "title": data.get("title", "YouTube Video"),
+            "thumbnail": data.get("thumbnail_url", ""),
+            "duration": "YouTube Lecture"
+        }
     except Exception:
         pass
 
-    # 2. Fallback to yt-dlp with mobile client
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
@@ -221,31 +165,22 @@ def get_video_info(url: str) -> dict:
             minutes = duration_sec // 60
             seconds = duration_sec % 60
             duration_str = f"{minutes}:{seconds:02d}"
-            
             return {
                 "title": info.get('title', 'Video'),
                 "thumbnail": info.get('thumbnail', ''),
                 "duration": duration_str
             }
-    except Exception as e:
-        print(f"Error fetching video info: {e}")
-        return {
-            "title": "YouTube Video",
-            "thumbnail": "",
-            "duration": "YouTube Lecture"
-        }
+    except Exception:
+        return {"title": "YouTube Video", "thumbnail": "", "duration": "Unknown"}
+
 
 def extract_audio_from_video(video_path: str) -> str:
-    """Extracts audio from a local video file using ffmpeg."""
-    import subprocess
-    audio_path = video_path.rsplit('.', 1)[0] + ".mp3"
-    try:
-        command = [
-            "ffmpeg", "-i", video_path,
-            "-vn", "-acodec", "libmp3lame",
-            "-q:a", "2", "-y", audio_path
-        ]
-        subprocess.run(command, check=True, capture_output=True)
-        return audio_path
-    except Exception as e:
-        raise Exception(f"Failed to extract audio from video: {str(e)}")
+    """Extracts MP3 audio from a local video file using ffmpeg."""
+    audio_path = os.path.join(DOWNLOAD_DIR, f"{uuid.uuid4()}.mp3")
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "libmp3lame", "-q:a", "4", audio_path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return audio_path
