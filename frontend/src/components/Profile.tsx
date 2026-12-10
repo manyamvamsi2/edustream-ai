@@ -31,81 +31,90 @@ export default function Profile({ onClose }: { onClose: () => void }) {
   }, [user]);
 
   const fetchProfile = async () => {
-    if (!user) return;
+
     try {
-      const token = await user.getIdToken();
-      const data = await api.getProfile(token);
-      setProfile({
-        display_name: data.display_name || user.displayName || user.email?.split('@')[0] || "",
-        bio: data.bio || "",
-        interests: data.interests || []
-      });
-      setTempName(data.display_name || user.displayName || user.email?.split('@')[0] || "");
+      const res = await fetch(api(`/api/user/profile/${user?.uid}`));
+      if (res.ok) {
+        const data = await res.json();
+        setProfile(data);
+      }
+
+
+
     } catch (e) {
-      console.error("Failed to fetch profile:", e);
+      console.error("Failed to fetch profile", e);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSave = async () => {
-    if (!user) return;
+
     setSaving(true);
     try {
-      const token = await user.getIdToken();
-      if (tempName !== user.displayName) {
+      // 1. Update Firebase display name if changed
+      if (user && tempName !== user.displayName) {
         await updateProfile(user, { displayName: tempName });
       }
-      await api.updateProfile({
-        display_name: tempName,
-        bio: profile.bio,
-        interests: profile.interests
-      }, token);
-      setProfile(prev => ({ ...prev, display_name: tempName }));
-      setEditingName(false);
+
+      // 2. Update MongoDB profile
+      const res = await fetch(api(`/api/user/profile/${user?.uid}`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...profile,
+          display_name: tempName
+        })
+      });
+
+      if (res.ok) {
+        setProfile(prev => ({ ...prev, display_name: tempName }));
+        alert("Profile updated successfully!");
+      }
     } catch (e) {
+      console.error("Failed to save profile", e);
       alert("Error saving profile");
     } finally {
       setSaving(false);
     }
   };
 
-  const toggleInterest = (tag: string) => {
-    setProfile(prev => {
-      const exists = prev.interests.includes(tag);
-      const next = exists ? prev.interests.filter(t => t !== tag) : [...prev.interests, tag];
-      return { ...prev, interests: next };
-    });
-  };
 
-  const INTEREST_TAGS = ["Computer Science", "Mathematics", "Physics", "Machine Learning", "Biology", "Economics", "History", "Law", "Medicine"];
+
+
+
+
+
+
+
+
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
-        <Loader2 className="h-10 w-10 text-orange-500 ua-spin" />
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Loader2 className="h-10 w-10 text-primary animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-white py-12 px-6 ua-panel-enter">
+    <div className="min-h-screen bg-slate-50 py-12 px-6">
       <div className="max-w-4xl mx-auto">
         {/* Header */}
         <div className="flex items-center justify-between mb-12">
-          <button
+          <button 
             onClick={onClose}
-            className="flex items-center gap-2 text-slate-500 hover:text-orange-600 transition-colors font-bold group ua-btn"
+            className="flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors font-bold group"
           >
             <ArrowLeft className="h-5 w-5 group-hover:-translate-x-1 transition-transform" />
             <span>Back to Dashboard</span>
           </button>
-          <button
+          <button 
             onClick={handleSave}
             disabled={saving}
-            className="bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-8 py-3 rounded-2xl font-black shadow-xl shadow-orange-200 transition-all flex items-center gap-2 disabled:opacity-50 ua-btn"
+            className="bg-primary text-white px-8 py-3 rounded-2xl font-black shadow-xl shadow-primary/20 hover:scale-105 transition-all flex items-center gap-2 disabled:opacity-50"
           >
-            {saving ? <Loader2 className="h-5 w-5 ua-spin" /> : <Save className="h-5 w-5" />}
+            {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
             <span>{saving ? "SAVING..." : "SAVE CHANGES"}</span>
           </button>
         </div>
@@ -113,12 +122,12 @@ export default function Profile({ onClose }: { onClose: () => void }) {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {/* Left Column: Avatar & Basic Info */}
           <div className="md:col-span-1 space-y-8">
-            <div className="bg-white p-8 rounded-[3rem] shadow-xl shadow-orange-100/60 border border-orange-100 flex flex-col items-center text-center ua-card">
+            <div className="bg-white p-8 rounded-[3rem] shadow-xl shadow-slate-200/50 border border-slate-100 flex flex-col items-center text-center">
               <div className="relative group mb-6">
-                <div className="w-32 h-32 rounded-[2.5rem] bg-gradient-to-br from-orange-500 to-amber-500 flex items-center justify-center text-white text-4xl font-black shadow-2xl shadow-orange-200">
+                <div className="w-32 h-32 rounded-[2.5rem] bg-gradient-to-br from-primary to-accent flex items-center justify-center text-white text-4xl font-black shadow-2xl">
                   {tempName.charAt(0).toUpperCase()}
                 </div>
-                <button className="absolute -bottom-2 -right-2 bg-white p-3 rounded-2xl shadow-xl border border-orange-100 text-orange-600 hover:scale-110 transition-all ua-btn">
+                <button className="absolute -bottom-2 -right-2 bg-white p-3 rounded-2xl shadow-xl border border-slate-100 text-primary hover:scale-110 transition-all">
                   <Camera className="h-5 w-5" />
                 </button>
               </div>
@@ -126,95 +135,107 @@ export default function Profile({ onClose }: { onClose: () => void }) {
               <div className="w-full">
                 {editingName ? (
                   <div className="flex items-center gap-2 mb-2">
-                    <input
-                      type="text"
+                    <input 
+                      type="text" 
                       value={tempName}
                       onChange={(e) => setTempName(e.target.value)}
-                      className="w-full text-center font-black text-2xl text-slate-900 bg-orange-50/40 border-2 border-orange-200 rounded-xl py-1 outline-none focus:border-orange-500 transition-colors"
+                      className="w-full text-center font-black text-2xl text-slate-900 bg-slate-50 border-2 border-primary/20 rounded-xl py-1 outline-none focus:border-primary"
                       autoFocus
+                      onBlur={() => setEditingName(false)}
+                      onKeyDown={(e) => e.key === 'Enter' && setEditingName(false)}
                     />
-                    <button onClick={() => setEditingName(false)} className="text-orange-600 p-1 hover:bg-orange-50 rounded-lg transition-colors">
-                      <Check className="h-5 w-5 ua-check-icon" />
+                    <button onClick={() => setEditingName(false)} className="text-emerald-500">
+                      <Check className="h-6 w-6" />
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-center gap-2 mb-1">
+                  <div className="flex items-center justify-center gap-3 mb-2">
                     <h2 className="text-2xl font-black text-slate-900">{tempName}</h2>
-                    <button onClick={() => setEditingName(true)} className="text-slate-300 hover:text-orange-600 transition-colors">
+                    <button onClick={() => setEditingName(true)} className="text-slate-300 hover:text-primary transition-colors">
                       <Edit2 className="h-4 w-4" />
                     </button>
                   </div>
                 )}
-                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6">{user?.email}</p>
+                <p className="text-slate-400 font-bold text-sm tracking-wide uppercase truncate px-4">{user?.email}</p>
 
-                <div className="inline-flex items-center gap-2 bg-orange-50 text-orange-600 px-4 py-1.5 rounded-full text-[11px] font-black uppercase tracking-widest border border-orange-100">
-                  <Shield className="h-3.5 w-3.5" /> Verified Student
-                </div>
+
+
+
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-orange-500 to-amber-500 text-white p-8 rounded-[3rem] shadow-2xl shadow-orange-200 relative overflow-hidden ua-card">
-              <Zap className="absolute -bottom-6 -right-6 h-32 w-32 text-white/10" />
-              <h4 className="text-lg font-black mb-2 tracking-tight">Pro Academic Plan</h4>
-              <p className="text-xs text-orange-50 font-medium leading-relaxed mb-6">You have unlimited access to AI study notes, quizzes, and contextual Q&A.</p>
-              <div className="text-xs font-black uppercase tracking-widest text-amber-100 flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-white animate-pulse"></div> Active Subscription
+            <div className="bg-white p-8 rounded-[3rem] shadow-xl shadow-slate-200/50 border border-slate-100 space-y-6">
+              <div className="flex items-center gap-4 text-slate-700">
+                <div className="bg-indigo-50 p-2.5 rounded-xl text-primary">
+                  <Mail className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Verification</p>
+                  <p className="font-bold text-emerald-500 flex items-center gap-1">
+                    Verified <Check className="h-3 w-3" />
+                  </p>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Right Column: Bio & Academic Interests */}
+          {/* Right Column: Detailed Bio & Interests */}
           <div className="md:col-span-2 space-y-8">
-            <div className="bg-white p-10 rounded-[3rem] shadow-xl shadow-orange-100/60 border border-orange-100 ua-card">
-              <h3 className="text-xl font-black text-slate-900 mb-6 flex items-center gap-3">
-                <UserIcon className="h-6 w-6 text-orange-500" /> Academic Bio
+            <div className="bg-white p-10 rounded-[4rem] shadow-xl shadow-slate-200/50 border border-slate-100">
+              <h3 className="text-xl font-black text-slate-900 mb-8 flex items-center gap-3">
+                <User className="h-6 w-6 text-primary" />
+                Personal Biography
               </h3>
-              <textarea
+              <textarea 
+                className="w-full min-h-[150px] bg-slate-50 border-2 border-transparent focus:border-primary/20 focus:bg-white rounded-[2rem] p-8 outline-none font-medium text-slate-700 leading-relaxed transition-all text-lg placeholder:text-slate-300"
+                placeholder="Tell us about yourself and your learning goals..."
                 value={profile.bio}
                 onChange={(e) => setProfile(prev => ({ ...prev, bio: e.target.value }))}
-                placeholder="Tell us about your degree, current subjects, or learning goals..."
-                rows={4}
-                className="w-full p-6 bg-slate-50/70 border border-slate-200 rounded-3xl text-slate-700 font-medium focus:outline-none focus:bg-white focus:ring-2 focus:ring-orange-500/20 focus:border-orange-400 transition-all resize-none"
-              />
 
-              <h3 className="text-xl font-black text-slate-900 mt-10 mb-6">Subject Focus</h3>
-              <div className="flex flex-wrap gap-3">
-                {INTEREST_TAGS.map(tag => {
-                  const selected = profile.interests.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      onClick={() => toggleInterest(tag)}
-                      className={`px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-widest transition-all ua-btn ${
-                        selected
-                          ? "bg-orange-500 text-white shadow-lg shadow-orange-200 scale-105"
-                          : "bg-orange-50/60 text-slate-600 hover:bg-orange-100/70 hover:text-orange-700 border border-orange-100"
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
+
+
+              />
             </div>
 
-            <div className="bg-white p-10 rounded-[3rem] shadow-xl shadow-orange-100/60 border border-orange-100 flex items-center justify-between ua-card">
-              <div className="flex items-center gap-4">
-                <div className="p-4 bg-orange-50 text-orange-600 rounded-2xl border border-orange-100">
-                  <Mail className="h-6 w-6" />
-                </div>
-                <div>
-                  <h4 className="font-black text-slate-900">Email Notifications</h4>
-                  <p className="text-xs text-slate-400 font-medium">Receive weekly study summaries and quiz scores.</p>
-                </div>
+            <div className="bg-white p-10 rounded-[4rem] shadow-xl shadow-slate-200/50 border border-slate-100 text-left">
+              <h3 className="text-xl font-black text-slate-900 mb-8 flex items-center gap-3">
+                <img src="/logo.png" alt="EduStream Logo" className="h-6 w-6 object-contain" />
+                Learning Interests
+              </h3>
+              <div className="flex flex-wrap gap-3">
+                {["Artificial Intelligence", "Web Development", "Data Science", "Physics", "Philosophy", "Design"].map(interest => (
+                  <button 
+                    key={interest}
+                    onClick={() => {
+                      const current = profile.interests || [];
+                      if (current.includes(interest)) {
+                        setProfile(prev => ({ ...prev, interests: current.filter(i => i !== interest) }));
+                      } else {
+                        setProfile(prev => ({ ...prev, interests: [...current, interest] }));
+                      }
+                    }}
+                    className={`px-6 py-3 rounded-2xl font-bold transition-all ${
+                      (profile.interests || []).includes(interest)
+                      ? "bg-primary text-white shadow-lg shadow-primary/20 scale-105"
+                      : "bg-slate-50 text-slate-500 hover:bg-slate-100"
+                    }`}
+                  >
+                    {interest}
+                  </button>
+                ))}
+
+
+
+
+
+
+
+
+
+
+
               </div>
-              <div className="w-12 h-6 bg-orange-500 rounded-full relative p-1 cursor-pointer transition-colors">
-                <div className="w-4 h-4 bg-white rounded-full translate-x-6 shadow-sm transition-transform"></div>
-              </div>
+              <p className="text-slate-400 text-sm font-medium mt-6">* Select your favorite topics to personalize your dashboard.</p>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
