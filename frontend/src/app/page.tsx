@@ -252,11 +252,7 @@ export default function Home() {
   if (showProfile) {
     return (
       <Profile
-        onBack={() => setShowProfile(false)}
-        onOpenHistory={() => {
-          setShowProfile(false);
-          setShowHistory(true);
-        }}
+        onClose={() => setShowProfile(false)}
       />
     );
   }
