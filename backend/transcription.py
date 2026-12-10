@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 from groq import Groq
 from dotenv import load_dotenv
+from groq_api import groq_key_manager
 
 load_dotenv()
 
@@ -27,80 +28,86 @@ def _get_audio_duration(file_path: str) -> float:
 
 def transcribe_audio(audio_path: str) -> dict:
     """
-    Transcribes the given audio file using Groq's Whisper API.
-    Automatically splits audio files exceeding 22MB into 10-minute mono chunks
-    so long lectures never hit Groq's 25MB upload limit.
+    Transcribes an audio file using Groq's Whisper API with multi-key failover.
+    Automatically splits large files (>22MB) into 10-minute chunks using ffmpeg.
     """
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise Exception("GROQ_API_KEY not found in environment variables.")
+    if not groq_key_manager.has_keys():
+        raise ValueError("GROQ_API_KEY / GROQ_API_KEYS environment variable is not set")
 
-    client = Groq(api_key=api_key)
+    if not os.path.exists(audio_path):
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-    try:
-        file_size = os.path.getsize(audio_path)
-        print(f"Starting cloud transcription for {audio_path} ({file_size / (1024*1024):.2f} MB) via Groq...")
-
-        if file_size <= MAX_GROQ_AUDIO_BYTES:
-            with open(audio_path, "rb") as file:
-                transcription = client.audio.transcriptions.create(
-                    file=(os.path.basename(audio_path), file.read()),
+    def _transcribe_single(file_path: str):
+        def _call(api_key: str):
+            client = Groq(api_key=api_key)
+            with open(file_path, "rb") as audio_file:
+                return client.audio.transcriptions.create(
+                    file=(os.path.basename(file_path), audio_file.read()),
                     model="whisper-large-v3",
                     response_format="verbose_json",
                 )
-                return transcription.model_dump()
 
-        # Split large audio into 10-minute mono 48kbps mp3 segments
-        temp_dir = tempfile.mkdtemp(prefix="whisper_chunks_")
-        try:
-            chunk_pattern = os.path.join(temp_dir, "chunk_%03d.mp3")
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-i", audio_path,
-                    "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k",
-                    "-f", "segment", "-segment_time", "600",
-                    chunk_pattern
-                ],
-                check=True, capture_output=True
-            )
+        return groq_key_manager.execute_with_failover(_call)
 
-            chunk_files = sorted(
-                os.path.join(temp_dir, f) for f in os.listdir(temp_dir) if f.endswith(".mp3")
-            )
-            if not chunk_files:
-                raise Exception("FFmpeg produced no audio chunks for large file.")
+    file_size = os.path.getsize(audio_path)
 
-            combined_text_parts = []
-            combined_segments = []
-            time_offset = 0.0
+    if file_size <= MAX_GROQ_AUDIO_BYTES:
+        transcription = _transcribe_single(audio_path)
+        return {
+            "text": transcription.text,
+            "segments": getattr(transcription, "segments", []),
+        }
 
-            for chunk_file in chunk_files:
-                with open(chunk_file, "rb") as cf:
-                    part = client.audio.transcriptions.create(
-                        file=(os.path.basename(chunk_file), cf.read()),
-                        model="whisper-large-v3",
-                        response_format="verbose_json",
-                    ).model_dump()
+    # File exceeds Groq's 25MB limit -> split into 10-minute MP3 chunks
+    if not shutil.which("ffmpeg"):
+        raise ValueError(
+            f"Audio file is {file_size / (1024*1024):.1f}MB (exceeds Groq 25MB limit) and ffmpeg is not installed."
+        )
 
-                if part.get("text"):
-                    combined_text_parts.append(part["text"].strip())
+    chunk_duration = 600  # 10 minutes
+    full_text = []
+    all_segments = []
+    temp_dir = tempfile.mkdtemp(prefix="groq_chunks_")
 
-                for seg in part.get("segments", []):
-                    shifted = dict(seg)
-                    shifted["start"] = round(float(seg.get("start", 0.0)) + time_offset, 2)
-                    shifted["end"] = round(float(seg.get("end", 0.0)) + time_offset, 2)
-                    combined_segments.append(shifted)
+    try:
+        chunk_pattern = os.path.join(temp_dir, "chunk_%03d.mp3")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", audio_path,
+                "-f", "segment", "-segment_time", str(chunk_duration),
+                "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "16000",
+                chunk_pattern,
+            ],
+            capture_output=True, text=True, check=True,
+        )
 
-                chunk_dur = _get_audio_duration(chunk_file)
-                time_offset += chunk_dur if chunk_dur > 0 else 600.0
+        chunk_files = sorted(
+            os.path.join(temp_dir, f) for f in os.listdir(temp_dir) if f.endswith(".mp3")
+        )
+        if not chunk_files:
+            raise ValueError("ffmpeg failed to produce audio chunks")
 
-            return {
-                "text": " ".join(combined_text_parts),
-                "segments": combined_segments,
-            }
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        offset = 0.0
+        for chunk_path in chunk_files:
+            result = _transcribe_single(chunk_path)
+            if getattr(result, "text", None):
+                full_text.append(result.text.strip())
+            for seg in getattr(result, "segments", []) or []:
+                seg_copy = dict(seg) if isinstance(seg, dict) else {
+                    "start": getattr(seg, "start", 0.0),
+                    "end": getattr(seg, "end", 0.0),
+                    "text": getattr(seg, "text", ""),
+                }
+                seg_copy["start"] = float(seg_copy.get("start", 0.0)) + offset
+                seg_copy["end"] = float(seg_copy.get("end", 0.0)) + offset
+                all_segments.append(seg_copy)
 
-    except Exception as e:
-        print(f"Failed to transcribe audio via Groq: {str(e)}")
-        raise Exception(f"Transcription failed: {str(e)}")
+            dur = _get_audio_duration(chunk_path)
+            offset += dur if dur > 0 else chunk_duration
+
+        return {
+            "text": " ".join(full_text).strip(),
+            "segments": all_segments,
+        }
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
