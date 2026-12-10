@@ -26,10 +26,12 @@ export default function Home() {
   const [progressPercent, setProgressPercent] = useState(0);
   const [progressStep, setProgressStep] = useState("");
   const [progressMessage, setProgressMessage] = useState("");
+
+  // Micro-loader state for smooth page transitions
   const [isSwitching, setIsSwitching] = useState(false);
 
   useEffect(() => {
-    const saved = localStorage.getItem('edustream_session');
+    const saved = localStorage.getItem("edustream_session");
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -43,19 +45,21 @@ export default function Home() {
   }, []);
 
   const saveSession = (id: string, data: any) => {
-    localStorage.setItem('edustream_session', JSON.stringify({ videoId: id, initialData: data }));
+    try {
+      localStorage.setItem("edustream_session", JSON.stringify({ videoId: id, initialData: data }));
+    } catch (e) {}
   };
 
   const handleReset = () => {
+    localStorage.removeItem("edustream_session");
     setIsSwitching(true);
     setTimeout(() => {
-      localStorage.removeItem('edustream_session');
       setVideoProcessed(false);
-      setInitialData(null);
       setVideoId(null);
+      setInitialData(null);
       setVideoUrl("");
       setIsSwitching(false);
-    }, 600);
+    }, 350);
   };
 
   const navigateWithLoader = (setter: (val: boolean) => void) => {
@@ -63,108 +67,163 @@ export default function Home() {
     setTimeout(() => {
       setter(true);
       setIsSwitching(false);
-    }, 500);
+    }, 350);
   };
 
-  const readSseStream = async (response: Response) => {
-    if (!response.body) throw new Error("No response stream");
-    const reader = response.body.getReader();
+  const fetchSessionData = async (
+    id: string,
+    fallbackUrl = "",
+    fallbackTitle = "Study Session",
+    fallbackContentType = "video"
+  ) => {
+    const [videoRes, summaryRes, transRes, quizRes] = await Promise.all([
+      fetch(api(`/api/video/${id}`)),
+      fetch(api(`/api/summary/${id}`)),
+      fetch(api(`/api/transcript/${id}`)),
+      fetch(api(`/api/quiz/${id}`)),
+    ]);
+
+    const videoData = await videoRes.json();
+    const summaryData = await summaryRes.json();
+    const transData = await transRes.json();
+    const quizData = await quizRes.json();
+
+    return {
+      url: videoData.url || fallbackUrl,
+      title: videoData.title || fallbackTitle,
+      summary: summaryData,
+      transcript: transData.transcript,
+      quiz: quizData.quiz,
+      content_type: videoData.content_type || fallbackContentType,
+    };
+  };
+
+  const readSseStream = async (response: Response): Promise<string | null> => {
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Stream reader unavailable");
     const decoder = new TextDecoder();
     let buffer = "";
+    let videoIdResult: string | null = null;
 
     while (true) {
-      const { value, done } = await reader.read();
+      const { done, value } = await reader.read();
       if (done) break;
-
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
+
+      const lines = buffer.split("\n");
       buffer = lines.pop() || "";
 
       for (const line of lines) {
         if (line.startsWith("data: ")) {
+          const jsonStr = line.slice(6).trim();
+          if (!jsonStr || jsonStr === "[DONE]") continue;
+          let data: any;
           try {
-            const data = JSON.parse(line.slice(6));
-            if (data.error) {
-              throw new Error(data.error);
-            }
-            if (data.progress !== undefined) {
-              setProgressPercent(data.progress);
-              setProgressStep(data.step || "");
-              setProgressMessage(data.message || "");
-            }
-            if (data.step === "done" && data.result) {
-              setInitialData(data.result);
-              setVideoId(data.result.video_id);
-              saveSession(data.result.video_id, data.result);
-              setVideoProcessed(true);
-              return;
-            }
-          } catch (e: any) {
-            if (e.message && !e.message.includes("JSON")) {
-              throw e;
-            }
+            data = JSON.parse(jsonStr);
+          } catch {
+            continue;
+          }
+          if (data.error || data.status === "error") {
+            throw new Error(data.error || data.message || "Processing failed");
+          }
+          if (data.progress !== undefined) setProgressPercent(data.progress);
+          if (data.step) setProgressStep(data.step);
+          if (data.message) setProgressMessage(data.message);
+          if (data.video_id) {
+            videoIdResult = data.video_id;
+          } else if (data.result?.video_id) {
+            videoIdResult = data.result.video_id;
           }
         }
       }
     }
+    return videoIdResult;
   };
 
-  const handleProcessUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!videoUrl) return;
+  const handleProcessUrl = async (url: string) => {
+    if (!url) return;
     setLoading(true);
     setProgressPercent(5);
-    setProgressStep("extract");
-    setProgressMessage("Connecting to EduStream AI Engine...");
+    setProgressStep("Starting");
+    setProgressMessage("Initializing media extraction...");
     try {
-      const token = user ? await user.getIdToken() : undefined;
-      const response = await api.processUrlStream(videoUrl, token);
+      const response = await fetch(
+        api(`/api/process-video?user_id=${user?.uid || "guest"}`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        }
+      );
       if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(errText || "Failed to process URL");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to process URL");
       }
-      await readSseStream(response);
-    } catch (error: any) {
-      alert(error.message || "Error processing link. Make sure the URL is valid and accessible.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleProcessFile = async (file: File) => {
-    setLoading(true);
-    setProgressPercent(5);
-    setProgressStep("extract");
-    setProgressMessage(`Uploading ${file.name}...`);
-    try {
-      const token = user ? await user.getIdToken() : undefined;
-      const response = await api.uploadFileStream(file, token);
-      if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(errText || "Failed to process file");
-      }
-      await readSseStream(response);
-    } catch (error: any) {
-      alert(error.message || "Error processing file.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSelectHistory = async (id: string) => {
-    setIsSwitching(true);
-    try {
-      const token = user ? await user.getIdToken() : undefined;
-      const data = await api.getVideoDetails(id, token);
+      const id = await readSseStream(response);
+      if (!id) throw new Error("Processing completed without a valid video ID");
+      const data = await fetchSessionData(id, url, "Video", "video");
       setInitialData(data);
       setVideoId(id);
       saveSession(id, data);
-      setShowHistory(false);
       setVideoProcessed(true);
-    } catch (err) {
-      alert("Error loading saved session.");
+    } catch (err: any) {
+      alert(err.message || "Failed to process URL");
     } finally {
-      setIsSwitching(false);
+      setLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLoading(true);
+    setProgressPercent(5);
+    setProgressStep("Uploading");
+    setProgressMessage(`Uploading ${file.name}...`);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(
+        api(`/api/process-file?user_id=${user?.uid || "guest"}`),
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to upload file");
+      }
+      const id = await readSseStream(response);
+      if (!id) throw new Error("Processing completed without a valid document ID");
+      const data = await fetchSessionData(id, "", file.name || "Document", "document");
+      setInitialData(data);
+      setVideoId(id);
+      saveSession(id, data);
+      setVideoProcessed(true);
+    } catch (err: any) {
+      alert(err.message || "Failed to process file");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSelectSession = async (selectedId: string) => {
+    setShowHistory(false);
+    setLoading(true);
+    setProgressPercent(25);
+    setProgressStep("Loading");
+    setProgressMessage("Restoring your study session...");
+    try {
+      const data = await fetchSessionData(selectedId, "", "Study Session", "video");
+      setInitialData(data);
+      setVideoId(selectedId);
+      saveSession(selectedId, data);
+      setVideoProcessed(true);
+    } catch (err: any) {
+      alert(err.message || "Failed to load session");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -173,261 +232,248 @@ export default function Home() {
   }
 
   if (showAuth) {
-    return <AuthPage onAuthSuccess={() => setShowAuth(false)} onClose={() => setShowAuth(false)} />;
+    return (
+      <AuthPage
+        onAuthSuccess={() => setShowAuth(false)}
+        onClose={() => setShowAuth(false)}
+      />
+    );
   }
 
   if (showHistory) {
     return (
       <History
-        onSelectVideo={handleSelectHistory}
-        onClose={() => setShowHistory(false)}
+        onSelectSession={handleSelectSession}
+        onBack={() => setShowHistory(false)}
       />
     );
   }
 
   if (showProfile) {
-    return <Profile onClose={() => setShowProfile(false)} />;
-  }
-
-  if (videoProcessed && initialData && videoId) {
     return (
-      <Dashboard
-        videoId={videoId}
-        initialData={initialData}
-        onReset={handleReset}
-        onOpenHistory={() => navigateWithLoader(setShowHistory)}
-        onOpenProfile={() => navigateWithLoader(setShowProfile)}
-        onOpenAuth={() => navigateWithLoader(setShowAuth)}
+      <Profile
+        onBack={() => setShowProfile(false)}
+        onOpenHistory={() => {
+          setShowProfile(false);
+          setShowHistory(true);
+        }}
       />
     );
   }
 
-  const steps = [
-    { id: "extract", name: "Extract Content", icon: <Download className="h-5 w-5" /> },
-    { id: "transcribe", name: "Transcribe / Parse", icon: <MessageSquare className="h-5 w-5" /> },
-    { id: "generate", name: "Generate Notes & Quiz", icon: <Zap className="h-5 w-5" /> }
-  ];
-
-  const getStepIndex = (s: string) => {
-    if (s === "extract") return 0;
-    if (s === "transcribe") return 1;
-    if (s === "generate") return 2;
-    if (s === "done") return 3;
-    return 0;
-  };
-  const currentStepIdx = getStepIndex(progressStep);
+  if (videoProcessed && videoId && initialData) {
+    return (
+      <Dashboard
+        initialVideoId={videoId}
+        initialData={initialData}
+        userId={user?.uid || "guest"}
+        onReset={handleReset}
+      />
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-white text-slate-900 font-sans selection:bg-orange-100 selection:text-orange-700 ua-panel-enter">
-      {/* Navbar */}
-      <nav className="border-b border-orange-100 bg-white/90 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3 cursor-pointer" onClick={() => window.location.reload()}>
-            <div className="bg-orange-50 p-1.5 rounded-xl border border-orange-100">
-              <img src="/logo.png" alt="EduStream AI" className="h-9 w-9 object-contain" />
-            </div>
-            <span className="text-xl font-black tracking-tight text-slate-900">EduStream AI</span>
-          </div>
+    <div className="min-h-screen bg-[#faf9f7] text-slate-900 font-sans selection:bg-orange-100 selection:text-orange-900 relative overflow-hidden">
+      {/* Subtle Ambient Background Gradients */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+        <div className="absolute -top-[25%] -right-[15%] w-[60%] h-[60%] rounded-full bg-gradient-to-br from-orange-100/50 via-amber-50/30 to-transparent blur-3xl animate-pulse" style={{ animationDuration: '8s' }} />
+        <div className="absolute -bottom-[20%] -left-[10%] w-[50%] h-[50%] rounded-full bg-gradient-to-tr from-orange-50/60 via-rose-50/20 to-transparent blur-3xl animate-pulse" style={{ animationDuration: '10s' }} />
+      </div>
 
-          <div className="hidden md:flex items-center gap-8 text-sm font-bold text-slate-500">
-            <a href="#features" className="hover:text-orange-600 transition-colors">Features</a>
-            <a href="#how-it-works" className="hover:text-orange-600 transition-colors">How it works</a>
+      {/* Navigation Header */}
+      <nav className="relative z-20 max-w-7xl mx-auto px-6 py-5 flex items-center justify-between border-b border-orange-100/60 bg-white/70 backdrop-blur-md sticky top-0">
+        <div className="flex items-center gap-3 group cursor-pointer" onClick={() => window.location.reload()}>
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 flex items-center justify-center shadow-lg shadow-orange-500/20 group-hover:scale-105 transition-transform duration-300">
+            <Zap className="w-5 h-5 text-white fill-white" />
           </div>
+          <div>
+            <span className="text-xl font-bold tracking-tight text-slate-900">
+              EduStream <span className="text-orange-500">AI</span>
+            </span>
+          </div>
+        </div>
 
-          <div className="flex items-center gap-3">
-            {user ? (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => navigateWithLoader(setShowHistory)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-orange-50 hover:text-orange-600 transition-all ua-btn"
-                >
-                  <HistoryIcon className="h-4 w-4 text-orange-500" /> History
-                </button>
-                <button
-                  onClick={() => navigateWithLoader(setShowProfile)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-orange-50 hover:text-orange-600 transition-all ua-btn"
-                >
-                  <UserIcon className="h-4 w-4 text-orange-500" /> {user.displayName || user.email?.split('@')[0]}
-                </button>
-                <button
-                  onClick={() => signOut(auth)}
-                  className="p-2 text-slate-400 hover:text-red-500 transition-colors ua-btn"
-                  title="Sign Out"
-                >
-                  <LogOut className="h-5 w-5" />
-                </button>
-              </div>
-            ) : (
+        <div className="flex items-center gap-3">
+          {user ? (
+            <>
               <button
-                onClick={() => navigateWithLoader(setShowAuth)}
-                className="bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-6 py-2.5 rounded-2xl text-sm font-bold transition-all shadow-lg shadow-orange-200 ua-btn"
+                onClick={() => navigateWithLoader(setShowHistory)}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-600 hover:text-orange-600 hover:bg-orange-50 rounded-xl transition-all duration-200 active:scale-95"
               >
-                Sign In
+                <HistoryIcon className="w-4 h-4" />
+                <span className="hidden sm:inline">Library</span>
               </button>
-            )}
-          </div>
+              <button
+                onClick={() => navigateWithLoader(setShowProfile)}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:border-orange-300 hover:bg-orange-50/50 rounded-xl shadow-sm transition-all duration-200 active:scale-95"
+              >
+                <UserIcon className="w-4 h-4 text-orange-500" />
+                <span className="hidden sm:inline">{user.displayName || user.email?.split("@")[0] || "Account"}</span>
+              </button>
+              <button
+                onClick={() => signOut(auth)}
+                className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-xl transition-all duration-200 active:scale-95"
+                title="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => navigateWithLoader(setShowAuth)}
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 rounded-xl shadow-md shadow-orange-500/20 hover:shadow-lg hover:shadow-orange-500/30 transition-all duration-200 active:scale-95"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       </nav>
 
-      {/* Hero Section */}
-      <main className="max-w-5xl mx-auto px-6 pt-20 pb-24 text-center">
-        <div className="inline-flex items-center gap-2 bg-orange-50 border border-orange-100 px-4 py-2 rounded-full text-xs font-extrabold text-orange-600 uppercase tracking-widest mb-8">
-          <Zap className="h-3.5 w-3.5 fill-orange-500 text-orange-500" /> AI-Powered Study Companion
+      {/* Main Content */}
+      <main className="relative z-10 max-w-5xl mx-auto px-6 pt-16 pb-24">
+        {/* Hero Section */}
+        <div className="text-center max-w-3xl mx-auto mb-14 animate-fade-in-up">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-orange-50 border border-orange-200/80 text-orange-700 text-xs font-semibold uppercase tracking-wider mb-6 shadow-sm">
+            <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping" />
+            <span>Multimodal AI Learning Workspace</span>
+          </div>
+
+          <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-slate-900 mb-6 leading-[1.12]">
+            Turn Any Lecture or Document into{" "}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600">
+              Interactive Mastery
+            </span>
+          </h1>
+
+          <p className="text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto">
+            Paste a YouTube link or upload a PDF, audio, or video file. EduStream AI extracts structured summaries, searchable transcripts, adaptive quizzes, and an AI tutor in seconds.
+          </p>
         </div>
 
-        <h1 className="text-5xl md:text-7xl font-black text-slate-900 tracking-tight leading-[1.08] mb-8">
-          Turn Any Video or Document Into <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-amber-500">Exam-Ready Study Notes</span>
-        </h1>
-
-        <p className="text-xl text-slate-500 max-w-2xl mx-auto leading-relaxed mb-12 font-medium">
-          Paste a YouTube lecture, educational website URL, or upload your PDFs and slides. Get clean structured notes, interactive quizzes, and 24/7 AI tutoring in seconds.
-        </p>
-
-        {/* Action Box */}
-        <div className="max-w-3xl mx-auto bg-white p-4 rounded-[3rem] shadow-2xl shadow-orange-100/80 border border-orange-100 mb-20 relative">
-          <form onSubmit={handleProcessUrl} className="flex flex-col md:flex-row gap-3">
-            <div className="flex-1 flex items-center bg-slate-50/70 border border-slate-200 rounded-[2rem] px-6 py-4 focus-within:bg-white focus-within:border-orange-400 focus-within:ring-4 focus-within:ring-orange-500/15 transition-all">
-              <LinkIcon className="h-5 w-5 text-slate-400 mr-4 shrink-0" />
-              <input
-                type="url"
-                placeholder="Paste YouTube URL, Coursera link, or educational webpage..."
-                value={videoUrl}
-                onChange={(e) => setVideoUrl(e.target.value)}
-                disabled={loading}
-                className="w-full bg-transparent text-slate-800 font-semibold placeholder:text-slate-400 focus:outline-none disabled:opacity-50"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !videoUrl}
-              className="group bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-10 py-5 rounded-[2rem] font-black text-base transition-all shadow-xl shadow-orange-200 flex items-center justify-center gap-3 disabled:opacity-50 ua-btn"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-5 w-5 ua-spin" />
-                  Processing...
-                </>
-              ) : (
-                <>
-                  Process <ArrowRight className="h-5 w-5 ua-arrow-right" />
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Animated Progress Indicator */}
-          {loading && (
-            <div className="mt-8 px-6 pb-4 text-left ua-panel-enter">
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-black uppercase tracking-widest text-orange-600 animate-pulse">
-                  {progressMessage || "Starting engine..."}
-                </span>
-                <span className="text-sm font-black text-slate-900">{progressPercent}%</span>
-              </div>
-              <div className="w-full bg-orange-50 h-3 rounded-full overflow-hidden mb-8 border border-orange-100">
-                <div
-                  className="bg-gradient-to-r from-orange-500 to-amber-500 h-full transition-all duration-700 ease-out rounded-full"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 relative">
-                {steps.map((step, idx) => {
-                  const isCompleted = currentStepIdx > idx;
-                  const isActive = currentStepIdx === idx;
-                  return (
-                    <div key={step.id} className="flex flex-col items-center relative z-10">
-                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-500 ${
-                        isCompleted ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-100' :
-                        isActive ? 'bg-orange-500 text-white shadow-xl shadow-orange-200 scale-110' :
-                        'bg-slate-50 text-slate-300 border border-slate-100'
-                      }`}>
-                        {isCompleted ? <CheckCircle className="h-6 w-6 ua-check-icon" /> : step.icon}
-                      </div>
-                      <span className={`text-[10px] font-black uppercase tracking-widest mt-4 text-center ${isActive || isCompleted ? 'text-slate-900' : 'text-slate-300'}`}>
-                        {step.name.split(' ')[0]}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {!loading && (
-            <div className="mt-10">
-              <div
-                onClick={() => document.getElementById('file-upload')?.click()}
-                className="border-2 border-dashed border-orange-200/80 rounded-[2.5rem] p-12 hover:border-orange-400 hover:bg-orange-50/40 transition-all cursor-pointer group"
-              >
-                <input
-                  id="file-upload"
-                  type="file"
-                  accept=".pdf,.docx,.doc,.pptx,.ppt,video/*,.mp3,.wav"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleProcessFile(file);
-                  }}
-                />
-                <div className="bg-white w-16 h-16 rounded-3xl flex items-center justify-center mx-auto mb-6 group-hover:scale-110 transition-transform shadow-sm group-hover:shadow-md border border-orange-100">
-                  <UploadCloud className="h-8 w-8 text-slate-400 group-hover:text-orange-500 ua-upload-icon transition-colors" />
+        {/* Input / Processing Card */}
+        <div className="max-w-3xl mx-auto mb-20">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-orange-900/5 border border-slate-200/80 transition-all duration-300 hover:shadow-2xl hover:shadow-orange-900/10">
+            {loading ? (
+              <div className="py-10 px-4 text-center space-y-6">
+                <div className="relative w-20 h-20 mx-auto">
+                  <div className="absolute inset-0 rounded-full border-4 border-orange-100" />
+                  <div className="absolute inset-0 rounded-full border-4 border-orange-500 border-t-transparent animate-spin" />
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <span className="text-sm font-bold text-orange-600">{progressPercent}%</span>
+                  </div>
                 </div>
-                <p className="font-black text-xl text-slate-800">Drop your study material or video here</p>
-                <p className="text-slate-400 font-medium mt-2">PDF, Word (DOCX), PowerPoint (PPTX), Video, or Audio</p>
+
+                <div className="space-y-2 max-w-md mx-auto">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-50 text-orange-700 text-xs font-bold uppercase tracking-wider">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {progressStep || "Processing"}
+                  </div>
+                  <p className="text-slate-700 font-medium text-base">
+                    {progressMessage || "Analyzing your content..."}
+                  </p>
+                </div>
+
+                <div className="w-full max-w-md mx-auto bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-orange-500 to-amber-500 rounded-full transition-all duration-500 ease-out"
+                    style={{ width: `${Math.max(5, progressPercent)}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="space-y-6">
+                {/* URL Input Form */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleProcessUrl(videoUrl);
+                  }}
+                  className="flex flex-col sm:flex-row gap-3"
+                >
+                  <div className="relative flex-1 group">
+                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                      <LinkIcon className="w-5 h-5 text-slate-400 group-focus-within:text-orange-500 transition-colors" />
+                    </div>
+                    <input
+                      type="url"
+                      value={videoUrl}
+                      onChange={(e) => setVideoUrl(e.target.value)}
+                      placeholder="Paste YouTube video or lecture URL..."
+                      required
+                      className="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 focus:bg-white transition-all duration-200"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-7 py-4 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-semibold rounded-2xl shadow-lg shadow-orange-500/25 hover:shadow-xl hover:shadow-orange-500/30 flex items-center justify-center gap-2 transition-all duration-200 active:scale-95 cursor-pointer"
+                  >
+                    <span>Generate Workspace</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
 
-        {/* How it works */}
-        <div id="how-it-works" className="mb-32">
-          <h2 className="text-3xl font-black text-slate-900 mb-12">How it works</h2>
-          <div className="grid md:grid-cols-3 gap-12 text-left">
-            <div className="relative">
-              <div className="bg-orange-50 border border-orange-100 w-12 h-12 rounded-2xl flex items-center justify-center font-black text-orange-600 mb-6">1</div>
-              <h4 className="text-xl font-bold text-slate-900 mb-2">Paste Video Link</h4>
-              <p className="text-slate-500 font-medium">Simply drop a YouTube URL or upload your local lecture files to the workspace.</p>
-              <div className="hidden md:block absolute top-6 left-20 w-full h-px border-t-2 border-dashed border-orange-100"></div>
-            </div>
-            <div className="relative">
-              <div className="bg-orange-50 border border-orange-100 w-12 h-12 rounded-2xl flex items-center justify-center font-black text-orange-600 mb-6">2</div>
-              <h4 className="text-xl font-bold text-slate-900 mb-2">AI Extraction</h4>
-              <p className="text-slate-500 font-medium">Our engine transcribes the audio and extracts core academic definitions and equations.</p>
-              <div className="hidden md:block absolute top-6 left-20 w-full h-px border-t-2 border-dashed border-orange-100"></div>
-            </div>
-            <div>
-              <div className="bg-orange-50 border border-orange-100 w-12 h-12 rounded-2xl flex items-center justify-center font-black text-orange-600 mb-6">3</div>
-              <h4 className="text-xl font-bold text-slate-900 mb-2">Master Topic</h4>
-              <p className="text-slate-500 font-medium">Review your formatted notes, take adaptive quizzes, and ask the AI tutor anything.</p>
-            </div>
+                {/* Divider */}
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-slate-200" />
+                  <span className="flex-shrink mx-4 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Or upload local media / document
+                  </span>
+                  <div className="flex-grow border-t border-slate-200" />
+                </div>
+
+                {/* File Upload Dropzone */}
+                <label className="group flex flex-col items-center justify-center w-full py-8 px-6 border-2 border-dashed border-slate-200 hover:border-orange-400 rounded-2xl bg-slate-50/50 hover:bg-orange-50/30 cursor-pointer transition-all duration-300">
+                  <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 group-hover:border-orange-200 group-hover:bg-orange-50 flex items-center justify-center mb-3 shadow-sm group-hover:scale-110 transition-all duration-300">
+                    <UploadCloud className="w-6 h-6 text-slate-500 group-hover:text-orange-500 transition-colors" />
+                  </div>
+                  <p className="text-sm font-semibold text-slate-700 group-hover:text-orange-700 transition-colors">
+                    Click to upload Video, Audio, or PDF
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Supports MP4, MP3, WAV, M4A, PDF, DOCX (Max 100MB)
+                  </p>
+                  <input
+                    type="file"
+                    accept="video/*,audio/*,.pdf,.docx,.txt"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Feature Grid */}
-        <div id="features" className="grid md:grid-cols-3 gap-8 text-left">
-          <div className="group bg-white p-10 rounded-[2.5rem] border border-orange-100/80 shadow-sm hover:shadow-xl hover:shadow-orange-100/60 transition-all ua-card">
-            <div className="bg-orange-50 w-14 h-14 rounded-2xl flex items-center justify-center mb-8 border border-orange-100">
-              <Zap className="h-7 w-7 text-orange-500 fill-orange-500" />
+        {/* Features Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:border-orange-200 transition-all duration-300 group">
+            <div className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300">
+              <BookOpen className="w-6 h-6 text-orange-500" />
             </div>
-            <h3 className="text-2xl font-black text-slate-900 mb-4">Instant Transcription</h3>
-            <p className="text-slate-500 leading-relaxed font-medium">Automatically extract clean, timestamped transcripts from hours of lecture video with 99% accuracy.</p>
+            <h3 className="text-lg font-bold text-slate-900 mb-2">Smart Summaries</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Automatically distills long lectures and dense PDFs into structured executive notes, key concepts, and visual takeaways.
+            </p>
           </div>
 
-          <div className="group bg-white p-10 rounded-[2.5rem] border border-orange-100/80 shadow-sm hover:shadow-xl hover:shadow-orange-100/60 transition-all ua-card">
-            <div className="bg-amber-50 w-14 h-14 rounded-2xl flex items-center justify-center mb-8 border border-amber-100">
-              <BookOpen className="h-7 w-7 text-amber-500 ua-book-icon" />
+          <div className="bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:border-orange-200 transition-all duration-300 group">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300">
+              <CheckCircle className="w-6 h-6 text-amber-500" />
             </div>
-            <h3 className="text-2xl font-black text-slate-900 mb-4">Structured Notes</h3>
-            <p className="text-slate-500 leading-relaxed font-medium">Get university-grade notes organized by key concepts, mathematical formulas, and exam summaries.</p>
+            <h3 className="text-lg font-bold text-slate-900 mb-2">Adaptive Quizzes</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Test your retention instantly with AI-generated multiple choice questions, detailed explanations, and score tracking.
+            </p>
           </div>
 
-          <div className="group bg-white p-10 rounded-[2.5rem] border border-orange-100/80 shadow-sm hover:shadow-xl hover:shadow-orange-100/60 transition-all ua-card">
-            <div className="bg-orange-50 w-14 h-14 rounded-2xl flex items-center justify-center mb-8 border border-orange-100">
-              <MessageSquare className="h-7 w-7 text-orange-600 fill-orange-500" />
+          <div className="bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:border-orange-200 transition-all duration-300 group">
+            <div className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300">
+              <MessageSquare className="w-6 h-6 text-orange-600" />
             </div>
-            <h3 className="text-2xl font-black text-slate-900 mb-4">Contextual Tutor</h3>
-            <p className="text-slate-500 leading-relaxed font-medium">Ask anything about the video or document. Our AI answers strictly based on your source material.</p>
+            <h3 className="text-lg font-bold text-slate-900 mb-2">Context-Aware Tutor</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Ask follow-up questions grounded directly in the video transcript or document content with instant timestamped answers.
+            </p>
           </div>
         </div>
       </main>
