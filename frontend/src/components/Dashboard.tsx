@@ -5,6 +5,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
 import PdfViewer from "./PdfViewer";
+import { motion, AnimatePresence } from "motion/react";
+import { AnimatedIcon } from "./animate-ui/AnimatedIcon";
+import { SidebarProvider, DashboardSidebar, DashboardSidebarTrigger } from "./animate-ui/DashboardSidebar";
 
 interface BranchTheme {
     border: string;
@@ -1102,7 +1105,7 @@ const [useRawFallback, setUseRawFallback] = useState(false);
         try {
             const res = await fetch(api(`/api/chapters/${videoId}`));
             const result = await res.json();
-            if (res.ok) setChapters(result.chapters);
+            if (res.ok && Array.isArray(result.chapters)) setChapters(result.chapters.map((c: any) => ({ ...c, timestamp: typeof c.timestamp === "number" ? c.timestamp : (typeof c.timestamp === "string" && c.timestamp.includes(":") ? c.timestamp.split(":").reduce((a: number, v: string) => a * 60 + (parseFloat(v) || 0), 0) : parseFloat(c.timestamp) || 0) })));
         } catch (e) { console.error(e); }
         setChaptersLoading(false);
     };
@@ -1267,10 +1270,12 @@ const [useRawFallback, setUseRawFallback] = useState(false);
 
 
     return (
-        <div className="flex flex-col h-screen bg-white overflow-hidden">
+        <SidebarProvider defaultOpen={false}>
+        <div className="flex flex-col min-h-screen md:h-screen bg-white overflow-x-hidden md:overflow-hidden">
             {/* Header */}
-            <header className="h-auto min-h-16 py-3 border-b border-slate-100 flex flex-col md:flex-row items-center justify-between px-6 bg-white/80 backdrop-blur-md z-30 shrink-0 gap-4">
+            <header className="h-auto min-h-16 py-2.5 sm:py-3 border-b border-slate-100 flex flex-col lg:flex-row items-center justify-between px-3 sm:px-6 bg-white/80 backdrop-blur-md z-30 shrink-0 gap-2 sm:gap-4">
                 <div className="flex items-center space-x-4 w-full md:w-auto">
+                    <DashboardSidebarTrigger />
                     <button 
                       onClick={onReset}
                       className="p-2 hover:bg-slate-50 rounded-lg text-slate-400 hover:text-slate-900 transition-colors"
@@ -1284,8 +1289,8 @@ const [useRawFallback, setUseRawFallback] = useState(false);
                         <span className="text-sm font-medium text-slate-500 truncate max-w-[200px] md:max-w-[300px]">Workspace: {docTitle}</span>
                     </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-center md:justify-end gap-3 w-full md:w-auto">
-                    <div className="flex bg-slate-100 p-1 rounded-xl overflow-x-auto no-scrollbar">
+                <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2 w-full lg:w-auto max-w-full">
+                    <div className="flex bg-slate-100 p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full gap-0.5">
                         {[
                             'chat',
                             'summary',
@@ -1307,9 +1312,9 @@ const [useRawFallback, setUseRawFallback] = useState(false);
                                         setActiveTab(tab);
                                     }
                                 }}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all relative whitespace-nowrap ${activeTab === tab ? 'bg-white text-primary shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors relative whitespace-nowrap shrink-0 min-h-[36px] ${activeTab === tab ? 'text-primary' : 'text-slate-500 hover:text-slate-700'}`}
                             >
-                                {tab === 'problems' ? 'SIMILAR PROBLEMS' : tab === 'recommendations' ? 'RECOMMENDATIONS' : tab.toUpperCase()}
+                                <span className="relative z-10 flex items-center gap-1.5">{activeTab === tab && <motion.span layoutId="activeTabPill" className="absolute -inset-x-2.5 -inset-y-1.5 bg-white rounded-lg shadow-sm -z-10" transition={{ type: "spring", stiffness: 450, damping: 32 }} />}<AnimatedIcon icon={tab==="chat"?MessageSquare:tab==="summary"?FileText:tab==="quiz"?HelpCircle:tab==="notes"?BookOpen:tab==="flashcards"?Zap:tab==="mindmap"?Compass:tab==="code"?Terminal:Lightbulb} className="w-3.5 h-3.5" variant="wiggle" active={activeTab === tab} /><span>{tab === 'problems' ? 'SIMILAR PROBLEMS' : tab === 'recommendations' ? 'RECOMMENDATIONS' : tab.toUpperCase()}</span></span>
                                 {isGuest && tab !== 'summary' && (
                                     <Zap className="h-2 w-2 absolute -top-1 -right-1 text-amber-500 fill-amber-500" />
                                 )}
@@ -1319,7 +1324,14 @@ const [useRawFallback, setUseRawFallback] = useState(false);
                 </div>
             </header>
 
-            <main ref={mainContainerRef} className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+            <div className="flex-1 flex min-h-0 overflow-hidden relative">
+            <DashboardSidebar
+                tabs={['chat', 'summary', 'quiz', ...(isCodingOrProblems ? ['problems', 'recommendations'] : (hasRecommendations ? ['recommendations'] : [])), 'notes', 'flashcards', 'mindmap', ...(hasCodingChallenges ? ['code'] : [])]}
+                activeTab={activeTab}
+                onSelectTab={(tab) => setActiveTab(tab as typeof activeTab)}
+                title={docTitle || 'EduStream AI'}
+            />
+            <main ref={mainContainerRef} className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden relative min-w-0">
                 {activeTab !== 'code' && (
                     <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
                         {/* Left Panel - Video Player / Document Viewer & Chapters */}
@@ -1527,9 +1539,10 @@ const [useRawFallback, setUseRawFallback] = useState(false);
 
                 {/* Right Panel - Interactive Tooling */}
                 <div 
-                    className="flex flex-col border-l border-slate-100 bg-white overflow-hidden transition-all duration-300"
-                    style={{ width: `${100 - mainSplitWidth}%` }}
+                    className="w-full md:w-[var(--right-w)] flex-1 md:flex-none min-h-[540px] md:min-h-0 flex flex-col md:border-l border-slate-100 bg-white md:overflow-hidden transition-all duration-300"
+                    style={{ "--right-w": `${100 - mainSplitWidth}%` } as React.CSSProperties}
                 >
+                    <AnimatePresence mode="wait"><motion.div key={activeTab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18, ease: "easeOut" }} className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
                     {activeTab === 'chat' && (
                         <div className="flex flex-col h-full p-6 relative bg-slate-50/30">
                             {isGuest && <LoginPrompt />}
@@ -2502,6 +2515,7 @@ const [useRawFallback, setUseRawFallback] = useState(false);
                             </div>
                         </div>
                     )}
+                    </motion.div></AnimatePresence>
                 </div>
             </div>
         )}
@@ -2740,6 +2754,7 @@ const [useRawFallback, setUseRawFallback] = useState(false);
         </div>
     )}
 </main>
+        </div>
 
 {/* Fullscreen MindMap Overlay */}
 {activeTab === 'mindmap' && (
@@ -2906,5 +2921,6 @@ const [useRawFallback, setUseRawFallback] = useState(false);
     </div>
 )}
         </div>
+        </SidebarProvider>
     );
 }

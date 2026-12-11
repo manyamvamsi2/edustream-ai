@@ -184,7 +184,8 @@ async def process_video(request: VideoRequest, user_id: Optional[str] = "guest")
             quiz_data = generate_quiz(full_transcript)
             yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating flashcards & chapters...', 'percent': 90})}\n\n"
             flashcard_data = generate_flashcards(video_id, full_transcript)
-            chapter_data = generate_chapters(video_id, transcript_res.get("segments", []))
+            dur_sec = sum(float(x)*60**i for i,x in enumerate(reversed(str(video_info.get("duration",0)).split(":")))) if ":" in str(video_info.get("duration",0)) else float(video_info.get("duration",0) or 0)
+            chapter_data = generate_chapters(video_id, transcript_res.get("segments", []), full_transcript=full_transcript, duration=dur_sec)
             yield f"data: {json.dumps({'step': 'analyze', 'message': 'AI generating practice challenges...', 'percent': 94})}\n\n"
             challenges_data = generate_coding_challenges(video_id, full_transcript)
             similar_problems_data = generate_similar_problems(video_id, full_transcript)
@@ -204,6 +205,7 @@ async def process_video(request: VideoRequest, user_id: Optional[str] = "guest")
                 "quiz": quiz_data,
                 "flashcards": flashcard_data,
                 "chapters": chapter_data,
+        "segments": transcript_res.get("segments", [])[:500],
                 "challenges": challenges_data,
                 "similar_problems": similar_problems_data,
                 "recommendations": recommendations_data
@@ -568,14 +570,11 @@ async def get_chapters(video_id: str):
         raise HTTPException(status_code=404, detail="Video not found")
     
     chapters = video.get("chapters")
-    if chapters is None:
-        # Note: chapters need segments, which weren't saved in old videos
-        # We can fallback to a generic introduction or try to recreate from transcript
-        chapters = [{"title": "Introduction", "timestamp": 0.0}]
-        await videos_collection.update_one(
-            {"video_id": video_id},
-            {"$set": {"chapters": chapters}}
-        )
+    if not chapters or (isinstance(chapters, list) and len(chapters) <= 1 and chapters[0].get("title") == "Introduction"):
+        d_raw = str(video.get("duration", 0) or 0)
+        d_sec = sum(float(x)*60**i for i,x in enumerate(reversed(d_raw.split(":")))) if ":" in d_raw else (float(d_raw) if d_raw.replace(".","",1).isdigit() else 0.0)
+        chapters = generate_chapters(video_id, video.get("segments") or [], full_transcript=video.get("transcript", ""), duration=d_sec)
+        await videos_collection.update_one({"video_id": video_id}, {"$set": {"chapters": chapters}})
     return {"chapters": chapters}
 
 @app.post("/api/quiz/refresh/{video_id}")

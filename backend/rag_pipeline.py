@@ -261,41 +261,56 @@ Transcript:
         return []
 
 
-def generate_chapters(video_id: str, segments: list) -> list:
-    """
-    Identifies logical chapters with titles and timestamps from transcription segments.
-    """
-    if not segments:
-        return [{"title": "Introduction", "timestamp": 0.0}]
-    
-    # Sample every 5th segment to fit in context
-    context_segments = segments[::5]
-    segments_str = "\n".join([f"[{s.get('start', 0)}s]: {s.get('text', '')}" for s in context_segments])
-    
-    prompt = f"""
-Analyze the following transcript fragments and identify 4-6 major logical "Chapters".
-Provide a concise title and the starting timestamp for each chapter.
-Format your response as a valid JSON list of objects:
-[
-  {{"title": "...", "timestamp": 12.5}},
-  ...
-]
+def _to_seconds(val) -> float:
+    if isinstance(val, (int, float)): return max(0.0, float(val))
+    if isinstance(val, str):
+        v = val.strip().rstrip("s")
+        if ":" in v:
+            ps = [float(x) for x in v.split(":") if x.strip().replace(".","",1).isdigit()]
+            if len(ps) == 2: return ps[0]*60 + ps[1]
+            if len(ps) == 3: return ps[0]*3600 + ps[1]*60 + ps[2]
+        try: return max(0.0, float(v))
+        except ValueError: return 0.0
+    return 0.0
 
-**Multi-Language Support**: If the transcript is NOT in English, you MUST translate the chapter titles into English.
-
-Segments:
-{segments_str[:8000]}
-"""
-    response = generate_completion(prompt)
+def generate_chapters(video_id: str, segments: list, full_transcript: str = "", duration: float = 0.0) -> list:
+    sampled = []
+    if segments and len(segments) > 1:
+        step = max(1, len(segments) // 50)
+        for seg in segments[::step]:
+            ts = round(_to_seconds(seg.get("start", 0)), 1)
+            txt = str(seg.get("text", "")).strip().replace("\n", " ")
+            if txt: sampled.append(f"[{ts}s] {txt[:220]}")
+    elif full_transcript and full_transcript.strip():
+        words = full_transcript.split()
+        tdur = float(duration) if duration and float(duration) > 0 else max(60.0, len(words) / 2.5)
+        n = min(12, max(4, len(words) // 40))
+        cs = max(1, len(words) // n)
+        for idx in range(n):
+            cw = words[idx*cs:(idx+1)*cs]
+            if cw: sampled.append(f"[{round((idx/n)*tdur,1)}s] {' '.join(cw[:45])}")
+    if not sampled: return [{"title": "Introduction", "timestamp": 0.0}]
+    sstr = "\n".join(sampled)[:12000]
+    prompt = f"""Analyze this timestamped video transcript and create 5 to 8 concise chronological chapters covering the ENTIRE video from start (0s) to finish.\nEach chapter needs a short, descriptive "title" (2-5 words) and a numeric "timestamp" in seconds (float/int, NOT a string).\nReturn ONLY a valid JSON array of objects, with no markdown or extra text:\n[{{"title": "Introduction", "timestamp": 0}}, {{"title": "Core Concept", "timestamp": 42.5}}]\n\nTranscript:\n{sstr}"""
     try:
-        json_match = re.search(r'\[.*\]', response, re.DOTALL)
-        if json_match:
-            json_str = json_match.group()
-            return json.loads(json_str)
-        return [{"title": "Introduction", "timestamp": 0.0}]
-    except (json.JSONDecodeError, AttributeError) as e:
-        logger.warning(f"Failed to parse chapters JSON: {e}")
-        return [{"title": "Introduction", "timestamp": 0.0}]
+        resp = groq_client.chat.completions.create(messages=[{"role": "user", "content": prompt}], model="llama-3.1-8b-instant", temperature=0.2)
+        c = resp.choices[0].message.content.strip()
+        c = re.sub(r"^```(?:json)?\s*|\s*```$", "", c, flags=re.MULTILINE).strip()
+        m = re.search(r"\[.*\]", c, re.DOTALL)
+        if m:
+            parsed = json.loads(m.group(0))
+            out, seen = [], set()
+            for it in parsed:
+                if isinstance(it, dict) and it.get("title"):
+                    ts = round(_to_seconds(it.get("timestamp", 0)), 1)
+                    if ts not in seen:
+                        seen.add(ts)
+                        out.append({"title": str(it["title"]).strip()[:60], "timestamp": ts})
+            out.sort(key=lambda x: x["timestamp"])
+            if out: return out
+    except Exception as e:
+        print(f"Chapter generation failed: {e}")
+    return [{"title": "Introduction", "timestamp": 0.0}]
 
 def generate_coding_challenges(video_id: str, full_transcript: str) -> list:
     """

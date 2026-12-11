@@ -9,6 +9,7 @@ import { auth } from '@/lib/firebase_config';
 import { api } from '@/lib/api';
 import { signOut } from 'firebase/auth';
 import { Link as LinkIcon, Upload, Zap, BookOpen, MessageSquare, ArrowRight, History as HistoryIcon, LogOut, User as UserIcon, CheckCircle, Download } from "lucide-react";
+import { AnimatedIcon } from "@/components/animate-ui/AnimatedIcon";
 import PageLoader from '@/components/PageLoader';
 
 export default function Home() {
@@ -322,10 +323,10 @@ export default function Home() {
   const currentStepIndex = steps.findIndex(s => s.id === progressStep);
 
   return (
-    <main className="min-h-screen bg-background">
+    <main className="min-h-screen bg-background overflow-x-hidden">
       {isSwitching && <PageLoader />}
       {/* Navigation Header */}
-      <nav className="max-w-7xl mx-auto px-6 py-6 flex justify-between items-center bg-white/50 backdrop-blur-md sticky top-0 z-50">
+      <nav className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-wrap gap-3 justify-between items-center bg-white/50 backdrop-blur-md sticky top-0 z-50">
         <div className="flex items-center space-x-2 cursor-pointer" onClick={() => triggerTransition(() => { setVideoProcessed(false); setShowHistory(false); setShowProfile(false); })}>
           <div className="w-12 h-12 flex items-center justify-center overflow-hidden">
             <img src="/logo.png" alt="EduStream Logo" className="w-full h-full object-contain scale-125" />
@@ -505,7 +506,7 @@ export default function Home() {
 
           <div id="how-it-works" className="mb-32">
             <h2 className="text-3xl font-black text-slate-900 mb-12">How it works</h2>
-            <div className="grid md:grid-cols-3 gap-12 text-left">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-10 text-left">
               <div className="relative">
                 <div className="bg-indigo-50 w-12 h-12 rounded-2xl flex items-center justify-center font-black text-primary mb-6">1</div>
                 <h4 className="text-xl font-bold text-slate-900 mb-2">Paste Video Link</h4>
@@ -527,7 +528,7 @@ export default function Home() {
           </div>
 
           {/* Feature Grid */}
-          <div className="grid md:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
             <div className="bg-white p-10 rounded-[3rem] border border-slate-50 shadow-sm hover:shadow-2xl hover:shadow-indigo-50 transition-all hover:-translate-y-2 text-left group">
               <div className="bg-orange-50 w-16 h-16 rounded-3xl flex items-center justify-center mb-8 group-hover:rotate-12 transition-transform">
                 <Zap className="h-8 w-8 text-orange-500 fill-orange-500" />
