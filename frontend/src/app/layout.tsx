@@ -10,7 +10,7 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://edustream-ai.vercel
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: 'EduStream AI - Transform Videos Into Knowledge',
+    default: 'EduStream AI — Transform Videos Into Knowledge',
     template: '%s | EduStream AI',
   },
   description: 'AI-powered learning assistant that transforms educational videos into instant summaries, interactive quizzes, flashcards, mind maps, and study chats. Paste a YouTube URL or upload your lectures.',
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     url: siteUrl,
     siteName: 'EduStream AI',
-    title: 'EduStream AI - Transform Videos Into Knowledge',
+    title: 'EduStream AI — Transform Videos Into Knowledge',
     description: 'AI-powered learning assistant. Instant summaries, quizzes, flashcards, and study chats from any video or lecture.',
     images: [
       {
@@ -47,23 +47,14 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'EduStream AI - Transform Videos Into Knowledge',
+    title: 'EduStream AI — Transform Videos Into Knowledge',
     description: 'AI-powered learning assistant. Instant summaries, quizzes, flashcards, and study chats from any video or lecture.',
     images: ['/logo.png'],
   },
+  manifest: '/manifest.json',
   icons: {
-    icon: [
-      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
-      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/logo.png', sizes: '192x192', type: 'image/png' },
-    ],
-    apple: [
-      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-    ],
-  },
-  manifest: '/site.webmanifest',
-  alternates: {
-    canonical: siteUrl,
+    icon: '/logo.png',
+    apple: '/logo.png',
   },
 }
 
@@ -72,16 +63,32 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: 'EduStream AI',
+    description: 'AI-powered learning assistant that transforms educational videos into structured knowledge.',
+    url: siteUrl,
+    applicationCategory: 'EducationalApplication',
+    operatingSystem: 'Any',
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'USD',
+    },
+  };
+
   return (
-    <html lang="en" className="scroll-smooth">
+    <html lang="en">
       <head>
-        <meta name="theme-color" content="#f97316" />
-        <meta name="google-site-verification" content="028s56k46x7hF0z5hW_B5K4X_66uG_K1H5wY-7W7r7o" />
-        <link rel="icon" href="/favicon.ico" sizes="any" />
-        <link rel="icon" href="/favicon-32x32.png" type="image/png" sizes="32x32" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+        <meta name="theme-color" content="#6366f1" />
+        <link rel="canonical" href={siteUrl} />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
       </head>
-      <body className={`${inter.className} bg-white text-gray-900 antialiased`}>
+      <body className={`${inter.className} bg-secondary text-gray-900 antialiased`}>
         <AuthProvider>
           {children}
         </AuthProvider>

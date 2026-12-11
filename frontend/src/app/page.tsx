@@ -12,7 +12,19 @@ import { Link as LinkIcon, Upload, Zap, BookOpen, MessageSquare, ArrowRight, His
 import PageLoader from '@/components/PageLoader';
 
 export default function Home() {
-@@ -28,529 +28,409 @@ export default function Home() {
+  const { user, loading: authLoading } = useAuth();
+  const [videoProcessed, setVideoProcessed] = useState(false);
+  const [initialData, setInitialData] = useState<any>(null);
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+
+  // Progress states
+  const [progressPercent, setProgressPercent] = useState(0);
+  const [progressStep, setProgressStep] = useState("");
   const [progressMessage, setProgressMessage] = useState("");
   const [isSwitching, setIsSwitching] = useState(false);
 
@@ -71,23 +83,12 @@ export default function Home() {
       action();
       setTimeout(() => setIsSwitching(false), 300); // Small buffer for smooth exit
     }, 600); // Loader duration
-
-
-
-
   };
 
   const readSseStream = async (response: Response): Promise<string | null> => {
     const reader = response.body?.getReader();
     const decoder = new TextDecoder();
     if (!reader) throw new Error("No reader");
-
-
-
-
-
-
-
 
     let buffer = "";
     let completedId: string | null = null;
@@ -113,36 +114,11 @@ export default function Home() {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-
       for (const line of lines) {
         processLine(line);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       }
     }
     if (buffer.trim()) {
@@ -306,32 +282,13 @@ export default function Home() {
     setVideoProcessed(false);
     setShowHistory(false);
     setShowProfile(false);
-
-
-
-
-
-
-
-
-
-
   };
 
   if (authLoading || !isMounted) {
-
-
-
-
-
-
-
-
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="h-12 w-12 border-4 border-slate-200 border-t-primary rounded-full animate-spin"></div>
       </div>
-
     );
   }
 
@@ -363,13 +320,6 @@ export default function Home() {
 
   const currentStepIndex = steps.findIndex(s => s.id === progressStep);
 
-
-
-
-
-
-
-
   return (
     <main className="min-h-screen bg-background">
       {isSwitching && <PageLoader />}
@@ -378,8 +328,6 @@ export default function Home() {
         <div className="flex items-center space-x-2 cursor-pointer" onClick={() => triggerTransition(() => { setVideoProcessed(false); setShowHistory(false); setShowProfile(false); })}>
           <div className="w-12 h-12 flex items-center justify-center overflow-hidden">
             <img src="/logo.png" alt="EduStream Logo" className="w-full h-full object-contain scale-125" />
-
-
           </div>
           <span className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-primary to-accent">EduStream AI</span>
         </div>
@@ -403,7 +351,6 @@ export default function Home() {
                   <span className="text-[10px] uppercase tracking-widest text-slate-400 leading-none mb-1">Signed in as</span>
                   <span className="text-slate-900 leading-none">{user.displayName || user.email?.split('@')[0]}</span>
                 </div>
-
                 <button
                   onClick={(e) => { e.stopPropagation(); handleSignOut(); }}
                   className="p-2 hover:bg-rose-50 hover:text-rose-500 rounded-xl transition-all text-slate-400"
@@ -464,28 +411,6 @@ export default function Home() {
                   onChange={(e) => setVideoUrl(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleProcessVideo()}
                   disabled={loading}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 />
               </div>
               <button
@@ -548,12 +473,8 @@ export default function Home() {
                     );
                   })}
                 </div>
-
-
-
               </div>
             )}
-
 
             {!loading && (
               <div className="mt-10">
@@ -577,12 +498,9 @@ export default function Home() {
                   <p className="font-black text-xl text-slate-800">Drop your study material or video here</p>
                   <p className="text-slate-400 font-medium mt-2">PDF, Word (DOCX), PowerPoint (PPTX), Video, or Audio</p>
                 </div>
-
-
               </div>
             )}
           </div>
-
 
           <div id="how-it-works" className="mb-32">
             <h2 className="text-3xl font-black text-slate-900 mb-12">How it works</h2>
@@ -607,7 +525,6 @@ export default function Home() {
             </div>
           </div>
 
-
           {/* Feature Grid */}
           <div className="grid md:grid-cols-3 gap-8">
             <div className="bg-white p-10 rounded-[3rem] border border-slate-50 shadow-sm hover:shadow-2xl hover:shadow-indigo-50 transition-all hover:-translate-y-2 text-left group">
@@ -623,7 +540,6 @@ export default function Home() {
               </div>
               <h3 className="text-2xl font-black text-slate-900 mb-4">Smart Quizzes</h3>
               <p className="text-slate-500 font-medium leading-relaxed">Practice questions to test your understanding and retain information longer.</p>
-
             </div>
             <div className="bg-white p-10 rounded-[3rem] border border-slate-50 shadow-sm hover:shadow-2xl hover:shadow-indigo-50 transition-all hover:-translate-y-2 text-left group">
               <div className="bg-purple-50 w-16 h-16 rounded-3xl flex items-center justify-center mb-8 group-hover:rotate-12 transition-transform">
@@ -631,10 +547,7 @@ export default function Home() {
               </div>
               <h3 className="text-2xl font-black text-slate-900 mb-4">Video Chat</h3>
               <p className="text-slate-500 font-medium leading-relaxed">Ask specific questions and get cited answers directly from the transcript.</p>
-
             </div>
-
-
           </div>
         </section>
       )}

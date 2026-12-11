@@ -17,12 +17,13 @@ import {
   ExternalLink,
   BookOpen,
   Filter
-
-
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { api } from "@/lib/api";
-@@ -27,36 +29,37 @@ interface HistoryItem {
+
+interface HistoryItem {
+  _id: string;
+  video_id: string;
   title: string;
   url: string;
   thumbnail: string;
@@ -48,35 +49,29 @@ export default function History({
 
   const fetchHistory = async () => {
     if (!user) return;
-
     try {
       const res = await fetch(api(`/api/history/${user.uid}`));
       const data = await res.json();
       setHistory(data.history || []);
     } catch (err) {
       console.error(err);
-
-
     }
     setLoading(false);
   };
 
   useEffect(() => {
-@@ -65,298 +68,254 @@ export default function History({
+    fetchHistory();
+  }, [user]);
 
   const handleDelete = async (e: React.MouseEvent, videoId: string) => {
     e.stopPropagation();
     if (!user) return;
-
     setDeletingId(videoId);
     try {
       await fetch(api(`/api/history/${user.uid}/${videoId}`), { method: 'DELETE' });
       setHistory(prev => prev.filter(item => item.video_id !== videoId));
-
     } catch (err) {
       console.error(err);
-
-
     }
     setDeletingId(null);
   };
@@ -89,9 +84,6 @@ export default function History({
       setHistory([]);
     } catch (err) {
       console.error(err);
-
-
-
     }
   };
 
@@ -135,9 +127,6 @@ export default function History({
         return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
       }
       if (sortBy === "az") {
-
-
-
         return (a.title || "").localeCompare(b.title || "");
       }
       return 0;
@@ -177,9 +166,6 @@ export default function History({
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
-
-
-
               <div>
                 <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
                   <span>Learning History</span>
@@ -191,7 +177,6 @@ export default function History({
               </div>
             </div>
 
-
             {history.length > 0 && (
               <div className="flex items-center gap-2">
                 <button
@@ -202,27 +187,6 @@ export default function History({
                   <span>Clear All</span>
                 </button>
               </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             )}
           </div>
 
@@ -299,10 +263,6 @@ export default function History({
           <div className="flex flex-col items-center justify-center text-center py-20 bg-white rounded-3xl border border-slate-200/80 p-8 shadow-xs max-w-lg mx-auto mt-8">
             <div className="p-4 bg-indigo-50 text-indigo-500 rounded-2xl mb-4">
               <Layout className="h-8 w-8" />
-
-
-
-
             </div>
             <h3 className="text-base font-bold text-slate-900 mb-1">
               {searchQuery ? "No matching sessions found" : "No history yet"}
@@ -316,9 +276,6 @@ export default function History({
               <button
                 onClick={() => setSearchQuery("")}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all active:scale-95"
-
-
-
               >
                 Clear Search
               </button>
@@ -341,8 +298,6 @@ export default function History({
                 ? new Date(item.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
                 : "Recent";
 
-
-
               return (
                 <div 
                   key={item._id || item.video_id}
@@ -362,8 +317,6 @@ export default function History({
                       <div className="w-full h-full bg-gradient-to-br from-slate-900 to-indigo-950 flex flex-col items-center justify-center text-white p-3">
                         <TypeIcon className="h-8 w-8 text-indigo-400/80 mb-1" />
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{typeInfo.label}</span>
-
-
                       </div>
                     )}
                     
@@ -407,7 +360,10 @@ export default function History({
                       title={item.title}
                     >
                       {item.title || "Untitled Session"}
-@@ -367,10 +326,10 @@ export default function History({
+                    </h3>
+
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium pt-1.5 border-t border-slate-100">
+                      <span className="flex items-center gap-1">
                         <Calendar className="h-3 w-3" />
                         <span>{formattedDate}</span>
                       </span>
@@ -418,3 +374,12 @@ export default function History({
                       </span>
                     </div>
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

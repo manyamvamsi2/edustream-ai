@@ -1,3 +1,6 @@
+"use client";
+import React from 'react';
+
 export default function PageLoader() {
   return (
     <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white/95 backdrop-blur-xl animate-scale-in">
@@ -30,3 +33,6 @@ export default function PageLoader() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}

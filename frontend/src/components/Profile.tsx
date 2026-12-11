@@ -31,16 +31,12 @@ export default function Profile({ onClose }: { onClose: () => void }) {
   }, [user]);
 
   const fetchProfile = async () => {
-
     try {
       const res = await fetch(api(`/api/user/profile/${user?.uid}`));
       if (res.ok) {
         const data = await res.json();
         setProfile(data);
       }
-
-
-
     } catch (e) {
       console.error("Failed to fetch profile", e);
     } finally {
@@ -49,7 +45,6 @@ export default function Profile({ onClose }: { onClose: () => void }) {
   };
 
   const handleSave = async () => {
-
     setSaving(true);
     try {
       // 1. Update Firebase display name if changed
@@ -78,16 +73,6 @@ export default function Profile({ onClose }: { onClose: () => void }) {
       setSaving(false);
     }
   };
-
-
-
-
-
-
-
-
-
-
 
   if (loading) {
     return (
@@ -157,10 +142,6 @@ export default function Profile({ onClose }: { onClose: () => void }) {
                   </div>
                 )}
                 <p className="text-slate-400 font-bold text-sm tracking-wide uppercase truncate px-4">{user?.email}</p>
-
-
-
-
               </div>
             </div>
 
@@ -191,9 +172,6 @@ export default function Profile({ onClose }: { onClose: () => void }) {
                 placeholder="Tell us about yourself and your learning goals..."
                 value={profile.bio}
                 onChange={(e) => setProfile(prev => ({ ...prev, bio: e.target.value }))}
-
-
-
               />
             </div>
 
@@ -223,19 +201,12 @@ export default function Profile({ onClose }: { onClose: () => void }) {
                     {interest}
                   </button>
                 ))}
-
-
-
-
-
-
-
-
-
-
-
               </div>
               <p className="text-slate-400 text-sm font-medium mt-6">* Select your favorite topics to personalize your dashboard.</p>
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
