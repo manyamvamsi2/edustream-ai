@@ -219,7 +219,42 @@ export default function Dashboard({ initialVideoId, initialData, userId, onReset
     const docTitle = data?.title || data?.filename || (isDocument ? "Uploaded Document" : isAudio ? "Uploaded Audio" : videoId);
     const mediaSrc = data?.url ? (data.url.startsWith('http') ? data.url : api(data.url)) : '';
     const hasMediaFile = Boolean(data?.url);
-
+const [useRawFallback, setUseRawFallback] = useState(false);
+    const [pdfLoadFailed, setPdfLoadFailed] = useState(false);
+    const normalizePdfUrl = (url: string, preferRaw: boolean): string => {
+        if (!url) return '';
+        if (preferRaw && url.includes('/image/upload/')) {
+            return url.replace('/image/upload/', '/raw/upload/');
+        }
+        return url;
+    };
+    const pdfBaseUrl = normalizePdfUrl(mediaSrc, useRawFallback);
+    const pdfViewerUrl = pdfBaseUrl ? (pdfBaseUrl.includes('#') ? pdfBaseUrl : `${pdfBaseUrl}#toolbar=1`) : '';
+    const handlePdfError = () => {
+        if (!useRawFallback && mediaSrc.includes('/image/upload/')) {
+            setUseRawFallback(true);
+        } else {
+            setPdfLoadFailed(true);
+        }
+    };
+    useEffect(() => {
+        setUseRawFallback(false);
+        setPdfLoadFailed(false);
+    }, [mediaSrc]);
+    useEffect(() => {
+        if (!isDocument || !hasMediaFile || !pdfBaseUrl) return;
+        let cancelled = false;
+        fetch(pdfBaseUrl, { method: 'HEAD' })
+            .then((res) => {
+                if (cancelled) return;
+                const contentType = res.headers.get('content-type') || '';
+                if (!res.ok || contentType.includes('application/json')) {
+                    handlePdfError();
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [isDocument, hasMediaFile, pdfBaseUrl]);
     const [activeTab, setActiveTab] = useState(isDocument ? "chat" : "summary");
     const isGuest = userId === "guest";
     const [chatHistory, setChatHistory] = useState<{role: string, content: string, timestamps?: any[]}[]>([]);
@@ -1306,40 +1341,39 @@ export default function Dashboard({ initialVideoId, initialData, userId, onReset
                                             </div>
                                         </div>
                                         <div className="flex items-center space-x-2 shrink-0">
-                                            {hasMediaFile && (
-                                                <>
-                                                    <a 
-                                                        href={mediaSrc} 
-                                                        target="_blank" 
-                                                        rel="noreferrer"
-                                                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
-                                                        title="Open Document in New Tab"
-                                                    >
-                                                        <ExternalLink className="h-3.5 w-3.5" />
-                                                        <span className="hidden sm:inline">Open File</span>
-                                                    </a>
-                                                    <a 
-                                                        href={mediaSrc} 
-                                                        download={docTitle}
-                                                        className="p-2 bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white rounded-xl text-xs transition-all"
-                                                        title="Download Document"
-                                                    >
-                                                        <Download className="h-4 w-4" />
-                                                    </a>
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {hasMediaFile && ((data.url || "").toLowerCase().includes('.pdf') || (docTitle || "").toLowerCase().endsWith('.pdf')) ? (
-                                        <div className="w-full h-[460px] bg-slate-950">
-                                            <iframe 
-                                                src={`${mediaSrc}#toolbar=1`}
-                                                className="w-full h-full border-none"
-                                                title={docTitle}
-                                            />
-                                        </div>
-                                    ) : (
+                                        </div>    </div>       {hasMediaFile && !pdfLoadFailed ? (
+                                                <div className="w-full h-[460px] bg-slate-950">
+                                                    <iframe
+                                                        key={pdfViewerUrl}
+                                                        src={pdfViewerUrl}
+                                                        onError={handlePdfError}
+                                                        className="w-full h-full border-none"
+                                                        title={docTitle}
+                                                    />
+                                                </div>
+                                            ) : hasMediaFile && pdfLoadFailed ? (
+                                                <div className="w-full p-8 flex flex-col items-center justify-center gap-4 bg-slate-950/60 text-center min-h-[240px]">
+                                                    <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
+                                                        <FileText className="w-6 h-6 text-indigo-400" />
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-sm font-medium text-white">{docTitle}</p>
+                                                        <p className="text-xs text-slate-400 mt-1">
+                                                            Inline PDF preview is unavailable for this file. Open or download it directly below.
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center justify-center gap-3">
+                                                        <a href={pdfBaseUrl || mediaSrc} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors">
+                                                            <ExternalLink className="w-3.5 h-3.5" />
+                                                            Open PDF in New Tab
+                                                        </a>
+                                                        <a href={pdfBaseUrl || mediaSrc} download={docTitle} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors">
+                                                            <Download className="w-3.5 h-3.5" />
+                                                            Download
+                                                        </a>
+                                                    </div>
+                                                </div>
+                                            ) : (
                                         <div className="p-8 flex flex-col items-center justify-center space-y-4 text-center min-h-[220px]">
                                             <div className="bg-white/10 p-5 rounded-[2rem] border border-white/5 shadow-inner">
                                                 <FileText className="h-14 w-14 text-indigo-400" />
