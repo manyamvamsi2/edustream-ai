@@ -4,6 +4,7 @@ import { Send, Link as LinkIcon, FileText, BookOpen, MessageSquare, HelpCircle, 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
+import PdfViewer from "./PdfViewer";
 
 interface BranchTheme {
     border: string;
@@ -224,7 +225,7 @@ const [useRawFallback, setUseRawFallback] = useState(false);
     const normalizePdfUrl = (url: string, preferRaw: boolean): string => {
         if (!url) return '';
         if (preferRaw && url.includes('/image/upload/')) {
-            return url.replace('/image/upload/', '/raw/upload/');
+            return url;
         }
         return url;
     };
@@ -1342,15 +1343,7 @@ const [useRawFallback, setUseRawFallback] = useState(false);
                                         </div>
                                         <div className="flex items-center space-x-2 shrink-0">
                                         </div>    </div>       {hasMediaFile && !pdfLoadFailed ? (
-                                                <div className="w-full h-[460px] bg-slate-950">
-                                                    <iframe
-                                                        key={pdfViewerUrl}
-                                                        src={pdfViewerUrl}
-                                                        onError={handlePdfError}
-                                                        className="w-full h-full border-none"
-                                                        title={docTitle}
-                                                    />
-                                                </div>
+                                                <PdfViewer url={mediaSrc} title={docTitle} />
                                             ) : hasMediaFile && pdfLoadFailed ? (
                                                 <div className="w-full p-8 flex flex-col items-center justify-center gap-4 bg-slate-950/60 text-center min-h-[240px]">
                                                     <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
