@@ -1331,7 +1331,7 @@ export default function Dashboard({ initialVideoId, initialData, userId, onReset
                                         </div>
                                     </div>
 
-                                    {hasMediaFile && (data.url.toLowerCase().includes('.pdf') || docTitle.toLowerCase().endsWith('.pdf')) ? (
+                                    {hasMediaFile && ((data.url || "").toLowerCase().includes('.pdf') || (docTitle || "").toLowerCase().endsWith('.pdf')) ? (
                                         <div className="w-full h-[460px] bg-slate-950">
                                             <iframe 
                                                 src={`${mediaSrc}#toolbar=1`}

@@ -18,6 +18,7 @@ export default function Home() {
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const [analyzingLabel, setAnalyzingLabel] = useState("Analyzing Video");
   const [showAuth, setShowAuth] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -421,7 +422,7 @@ export default function Home() {
                 {loading ? (
                   <span className="flex items-center space-x-3">
                     <span className="h-5 w-5 border-3 border-white/30 border-t-white rounded-full animate-spin"></span>
-                    <span>ANALYZING...</span>
+                    <span>{analyzingLabel.toUpperCase()}...</span>
                   </span>
                 ) : (
                   <>
@@ -437,7 +438,7 @@ export default function Home() {
               <div className="bg-white rounded-[2.5rem] p-10 shadow-2xl shadow-indigo-50 border border-slate-50 animate-in fade-in zoom-in duration-500 text-left">
                 <div className="flex items-center justify-between mb-8">
                   <div>
-                    <h4 className="text-xl font-black text-slate-900 mb-1">Analyzing Video</h4>
+                    <h4 className="text-xl font-black text-slate-900 mb-1">{analyzingLabel}</h4>
                     <p className="text-slate-500 font-bold text-sm tracking-wide uppercase">{progressMessage}</p>
                   </div>
                   <div className="text-4xl font-black text-primary">{progressPercent}%</div>
